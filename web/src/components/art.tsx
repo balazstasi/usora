@@ -160,6 +160,33 @@ export function AcceptArt({ className }: { className?: string }) {
   );
 }
 
+/** The coin asks, with a speech bubble. */
+export function AskArt({ className }: { className?: string }) {
+  return (
+    <Scene className={className}>
+      <At x={196} y={92}>
+        <path d="M-78-66H86a20 20 0 0 1 20 20V34a20 20 0 0 1-20 20H-20L-62 92l4-38h-20a20 20 0 0 1-20-20V-46a20 20 0 0 1 20-20z" fill={C.ink} transform="translate(8 8)" />
+        <path d="M-78-66H86a20 20 0 0 1 20 20V34a20 20 0 0 1-20 20H-20L-62 92l4-38h-20a20 20 0 0 1-20-20V-46a20 20 0 0 1 20-20z" fill="#fff" {...line} />
+        {[-50, 4, 58].map((x, i) => (
+          <g key={x} transform={`translate(${x} -6)`}>
+            <g className="an bob" style={delay(i * 0.2)}>
+              <circle r="21" fill={[C.leaf, C.sun, C.bubble][i]} {...line} />
+              <path d="M0-10V10M-10 0H10" {...line} strokeWidth={6} transform={i === 1 ? "" : "scale(.8)"} />
+            </g>
+          </g>
+        ))}
+      </At>
+      <At x={96} y={218} s={0.98} r={-6}>
+        <g className="an bob">
+          <Coin mood="happy" />
+        </g>
+      </At>
+      <Spark x={36} y={90} s={0.9} />
+      <Spark x={246} y={236} s={1.1} d={0.8} />
+    </Scene>
+  );
+}
+
 /** A calendar that stamps itself while the coin walks home. */
 export function ReturnArt({ className }: { className?: string }) {
   return (

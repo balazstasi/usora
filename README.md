@@ -21,6 +21,10 @@ wallet, or as a guest. No crypto knowledge or gas needed.
    │ ◀── installment ─────────── collect(id)  (keeper / anyone)  ◀── pulls installment
 ```
 
+The other way round works too: a borrower **asks** (`request`), which records their promise and authorises
+repayment up front. Whoever opens the link and funds it (`fund`) sends the money straight to the borrower,
+and the same schedule starts. **Move out** sends any part of your balance to another wallet.
+
 - **Claim links**: the lender's browser generates a throwaway key. Its address is stored in the
   agreement, and the key itself only lives in the link's `#fragment`, so it never reaches a server.
   Accepting requires a signature from that key bound to the caller's address, so a front-runner can't
@@ -47,7 +51,7 @@ wallet, or as a guest. No crypto knowledge or gas needed.
 
 ## Deployed contracts (Base Sepolia, chain 84532)
 
-- Usora: [`0x4b19cF89E8157C802464ac2dF509cB4CBD209A1a`](https://base-sepolia.blockscout.com/address/0x4b19cF89E8157C802464ac2dF509cB4CBD209A1a) (verified)
+- Usora: [`0xa4F506EFd9461F6D80a721a484C96a73B884CD7d`](https://base-sepolia.blockscout.com/address/0xa4F506EFd9461F6D80a721a484C96a73B884CD7d) (verified)
 - TestUSD (tUSD, 6 decimals): [`0x2038523C5928C9e3f5BfFa49C7A055C738654F48`](https://base-sepolia.blockscout.com/address/0x2038523C5928C9e3f5BfFa49C7A055C738654F48) (verified)
 
 ## Development
@@ -69,11 +73,11 @@ RELAYER_PRIVATE_KEY=0x… LENDER_PK=0x… BORROWER_PK=0x… pnpm exec tsx script
 
 ### Environment
 
+Contract addresses live in `web/src/lib/chain.ts`, next to the ABI.
+
 | Variable | Where | |
 | --- | --- | --- |
 | `NEXT_PUBLIC_PRIVY_APP_ID` | web | Privy app id |
-| `NEXT_PUBLIC_USORA_ADDRESS` | web | Usora contract |
-| `NEXT_PUBLIC_TUSD_ADDRESS` | web | TestUSD contract |
 | `NEXT_PUBLIC_RPC_URL` | web, optional | defaults to `https://sepolia.base.org` |
 | `RELAYER_PRIVATE_KEY` | web (server only) | funds gas, mints tUSD, runs the keeper. Must be TestUSD's `minter` |
 
@@ -81,4 +85,4 @@ RELAYER_PRIVATE_KEY=0x… LENDER_PK=0x… BORROWER_PK=0x… pnpm exec tsx script
 
 Repayment is a promise backed by an on-chain authorisation, not collateral. A borrower can still
 empty their wallet or revoke the approval. Missed installments show as **late** and are collected
-automatically once funds are back. Collateral, reputation and real-USDC support are natural next steps.
+automatically once funds are back. The money is test dollars, so it cannot be cashed out to a bank or card. Collateral, reputation and real-USDC support are natural next steps.

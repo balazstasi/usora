@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownLeft, ArrowUpRight, Check, Clock, HandCoins, PaperPlaneTilt, Warning, X } from "@phosphor-icons/react";
+import { ArrowDownLeft, ArrowUpRight, Check, Clock, Export, HandCoins, PaperPlaneTilt, Warning, X } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import Link from "next/link";
@@ -16,7 +16,7 @@ import { Money, useNow } from "./ui";
 
 type Item = { a: Agreement; role: "lender" | "borrower" };
 
-function useMyAgreements(address?: string) {
+export function useMyAgreements(address?: string) {
   return useQuery({
     queryKey: ["mine", address],
     enabled: !!address,
@@ -62,12 +62,17 @@ export function Home() {
           <span className="chunk text-2xl">usora</span>
           <span className="line rounded-full bg-white px-3 py-1 text-xs font-semibold">Play money</span>
         </div>
-        <div className="flex items-center gap-4 pb-6 pt-7">
+        <div className="flex items-center gap-4 pb-5 pt-5">
           <CoinFace className="size-[74px] max-[385px]:hidden shrink-0" mood="wink" />
           <div className="chunk min-w-0 flex-1" style={{ fontSize: fit(me.balances ? money(me.balances.usd) : "", 268, 46) }}>
             {me.balances ? <Money value={me.balances.usd} testId="balance" /> : <span aria-label="Loading balance">$…</span>}
           </div>
         </div>
+        <nav className="mb-5 grid grid-cols-3 gap-3">
+          <Action href="/new" label="Send" icon={<PaperPlaneTilt size={26} weight="fill" />} />
+          <Action href="/ask" label="Ask" icon={<HandCoins size={26} weight="fill" />} />
+          <Action href="/out" label="Move out" icon={<Export size={26} weight="fill" />} />
+        </nav>
         <div className="grid grid-cols-2 gap-3">
           <Total tone="bg-leaf" label="Coming in" value={open("lender")} icon={<ArrowDownLeft size={20} weight="bold" />} />
           <Total tone="bg-sun" label="You owe" value={open("borrower")} icon={<ArrowUpRight size={20} weight="bold" />} />
@@ -90,12 +95,21 @@ export function Home() {
             <>
               <SleepyArt className="w-[min(13rem,24vh)]" />
               <p className="chunk text-2xl">Nothing yet</p>
-              <p className="mt-1">Tap + to send some.</p>
+              <p className="mt-1">Send some, or ask for some.</p>
             </>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+function Action({ href, label, icon }: { href: string; label: string; icon: ReactNode }) {
+  return (
+    <Link href={href} className="pop press flex flex-col items-center gap-1 rounded-[20px] bg-white py-2.5 text-sm font-bold" data-testid={`go-${href.slice(1)}`}>
+      {icon}
+      {label}
+    </Link>
   );
 }
 
@@ -117,7 +131,8 @@ function Row({ a, role, now }: Item & { now: number }) {
   const other = role === "lender" ? a.borrower : a.lender;
   const lender = role === "lender";
   const look = {
-    Open: { bg: "bg-sun", icon: <Clock size={26} weight="fill" />, text: "Waiting for a yes" },
+    Open: { bg: "bg-sun", icon: <Clock size={26} weight="fill" />, text: lender ? "Waiting for a yes" : "For you, tap to accept" },
+    Requested: { bg: "bg-bubble", icon: <HandCoins size={26} weight="fill" />, text: lender ? "Asked you, tap to help" : "Waiting for a yes" },
     Active: late
       ? { bg: "bg-tomato", icon: <Warning size={26} weight="fill" />, text: "Late" }
       : {

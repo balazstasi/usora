@@ -5,8 +5,9 @@ export const chain = baseSepolia;
 
 export const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || "https://sepolia.base.org";
 
-export const USORA_ADDRESS = (process.env.NEXT_PUBLIC_USORA_ADDRESS || "0x4b19cF89E8157C802464ac2dF509cB4CBD209A1a") as Address;
-export const TUSD_ADDRESS = (process.env.NEXT_PUBLIC_TUSD_ADDRESS || "0x2038523C5928C9e3f5BfFa49C7A055C738654F48") as Address;
+// Kept in code, next to the ABI they belong to, so a deployment can never mix versions.
+export const USORA_ADDRESS: Address = "0xa4F506EFd9461F6D80a721a484C96a73B884CD7d";
+export const TUSD_ADDRESS: Address = "0x2038523C5928C9e3f5BfFa49C7A055C738654F48";
 
 export const TOKEN = { symbol: "tUSD", decimals: 6, name: "Test dollars" } as const;
 

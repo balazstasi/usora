@@ -4,7 +4,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { usoraAbi } from "./abi";
 import { USORA_ADDRESS, chain, publicClient } from "./chain";
 
-export const STATUS = ["None", "Open", "Active", "Repaid", "Cancelled"] as const;
+export const STATUS = ["None", "Open", "Active", "Repaid", "Cancelled", "Requested"] as const;
 export type Status = (typeof STATUS)[number];
 
 export type Agreement = {
@@ -118,6 +118,9 @@ export function newClaimKey() {
   const pk = generatePrivateKey();
   return { pk, address: privateKeyToAccount(pk).address };
 }
+
+/** Where this browser remembers a link key it made. */
+export const claimKeySlot = (id: bigint | string) => `usora:key:${USORA_ADDRESS}:${id}`;
 
 export function claimUrl(origin: string, id: bigint, pk: Hex) {
   return `${origin}/a/${id}#k=${pk.slice(2)}`;

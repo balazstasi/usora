@@ -274,6 +274,19 @@ export const usoraAbi = [
  },
  {
   "type": "function",
+  "name": "fund",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
   "name": "get",
   "inputs": [
    {
@@ -439,6 +452,55 @@ export const usoraAbi = [
   "stateMutability": "nonpayable"
  },
  {
+  "type": "function",
+  "name": "request",
+  "inputs": [
+   {
+    "name": "token",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "principal",
+    "type": "uint128",
+    "internalType": "uint128"
+   },
+   {
+    "name": "totalRepay",
+    "type": "uint128",
+    "internalType": "uint128"
+   },
+   {
+    "name": "installments",
+    "type": "uint32",
+    "internalType": "uint32"
+   },
+   {
+    "name": "interval",
+    "type": "uint64",
+    "internalType": "uint64"
+   },
+   {
+    "name": "lender",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "note",
+    "type": "string",
+    "internalType": "string"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "nonpayable"
+ },
+ {
   "type": "event",
   "name": "Accepted",
   "inputs": [
@@ -533,6 +595,31 @@ export const usoraAbi = [
  },
  {
   "type": "event",
+  "name": "Funded",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   },
+   {
+    "name": "lender",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "acceptedAt",
+    "type": "uint64",
+    "indexed": false,
+    "internalType": "uint64"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
   "name": "InstallmentMissed",
   "inputs": [
    {
@@ -596,6 +683,61 @@ export const usoraAbi = [
     "type": "uint256",
     "indexed": true,
     "internalType": "uint256"
+   }
+  ],
+  "anonymous": false
+ },
+ {
+  "type": "event",
+  "name": "Requested",
+  "inputs": [
+   {
+    "name": "id",
+    "type": "uint256",
+    "indexed": true,
+    "internalType": "uint256"
+   },
+   {
+    "name": "borrower",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "lender",
+    "type": "address",
+    "indexed": true,
+    "internalType": "address"
+   },
+   {
+    "name": "token",
+    "type": "address",
+    "indexed": false,
+    "internalType": "address"
+   },
+   {
+    "name": "principal",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
+   },
+   {
+    "name": "totalRepay",
+    "type": "uint256",
+    "indexed": false,
+    "internalType": "uint256"
+   },
+   {
+    "name": "installments",
+    "type": "uint32",
+    "indexed": false,
+    "internalType": "uint32"
+   },
+   {
+    "name": "interval",
+    "type": "uint64",
+    "indexed": false,
+    "internalType": "uint64"
    }
   ],
   "anonymous": false

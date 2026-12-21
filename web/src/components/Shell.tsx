@@ -35,7 +35,7 @@ function TabBar({ path }: { path: string }) {
       </Tab>
       <Link
         href="/new"
-        aria-label="Send money"
+        aria-label="Send or ask"
         className="pop press -mt-9 grid size-[68px] place-items-center justify-self-center rounded-full bg-tomato"
         data-testid="new-agreement"
       >
