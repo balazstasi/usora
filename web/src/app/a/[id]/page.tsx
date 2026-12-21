@@ -1,21 +1,21 @@
 "use client";
 
-import { ArrowSquareOut, CalendarCheck, Check, Copy, HandCoins, Lightning, ShareNetwork } from "@phosphor-icons/react";
+import { ArrowSquareOut, CalendarCheck, Check, Copy, HandCoins, Handshake, Lightning, ShareNetwork } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { useParams } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { zeroAddress, type Hex } from "viem";
-import { AcceptArt, CrownArt, SleepyArt, WorriedArt } from "@/components/art";
+import { AcceptArt, AskArt, CrownArt, SleepyArt, WorriedArt } from "@/components/art";
 import { SignInButtons } from "@/components/Onboarding";
 import { PunchCard } from "@/components/PunchCard";
 import { Button, Confetti, ErrorNote, Loading, TopBar, Working, useNow } from "@/components/ui";
 import { useUsora } from "@/hooks/useUsora";
 import { tusdAbi, usoraAbi } from "@/lib/abi";
-import { claimUrl, fetchAgreement, readClaimKey, schedule, signClaim, type Agreement } from "@/lib/agreements";
+import { claimKeySlot, claimUrl, fetchAgreement, readClaimKey, schedule, signClaim, type Agreement } from "@/lib/agreements";
 import { TUSD_ADDRESS, USORA_ADDRESS, explorer, publicClient } from "@/lib/chain";
-import { dateTime, errorMessage, fit, intervalLabel, money, relative } from "@/lib/format";
+import { dateTime, errorMessage, fit, intervalLabel, money, relative, shortAddr } from "@/lib/format";
 
 export default function AgreementPage() {
   const { id: idParam } = useParams<{ id: string }>();
@@ -35,7 +35,7 @@ export default function AgreementPage() {
   const [claimKey, setClaimKey] = useState<Hex | null>(null);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- hash and localStorage are only readable after mount
-    setClaimKey(readClaimKey(window.location.hash) ?? (localStorage.getItem(`usora:key:${idParam}`) as Hex | null));
+    setClaimKey(readClaimKey(window.location.hash) ?? (localStorage.getItem(claimKeySlot(idParam)) as Hex | null));
   }, [idParam]);
 
   // When a payment is due, ask the keeper to collect it (at most every 20s).
@@ -67,7 +67,15 @@ export default function AgreementPage() {
   const isLender = mine === a.lender.toLowerCase();
   const isBorrower = mine === a.borrower.toLowerCase();
 
-  if (a.status === "Cancelled") return <Message art={<SleepyArt className="w-60" />} title="Cancelled" text="The money went back." />;
+  if (a.status === "Cancelled") return <Message art={<SleepyArt className="w-60" />} title="Cancelled" text="Nothing more to do here." />;
+
+  if (a.status === "Requested") {
+    if (isBorrower) return <Share a={a} claimKey={null} />;
+    if (me.authenticated && !me.address) return <Loading />;
+    if (me.authenticated && !isZero(a.lender) && !isLender)
+      return <Message art={<WorriedArt className="w-60" />} title="Not for this wallet" text="Someone else was asked." />;
+    return <Fund a={a} />;
+  }
 
   if (a.status === "Open") {
     if (isLender) return <Share a={a} claimKey={claimKey} />;
@@ -128,6 +136,7 @@ function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const asking = a.status === "Requested";
   const url = !isZero(a.claimSigner)
     ? claimKey && claimUrl(window.location.origin, a.id, claimKey)
     : `${window.location.origin}/a/${a.id}`;
@@ -139,7 +148,7 @@ function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
   };
 
   return (
-    <div className="grid-paper flex min-h-full flex-col bg-leaf">
+    <div className={`grid-paper flex min-h-full flex-col ${asking ? "bg-bubble" : "bg-leaf"}`}>
       <TopBar>
         <ChainLink a={a} />
       </TopBar>
@@ -155,7 +164,11 @@ function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
           <p className="line mt-5 rounded-2xl bg-white px-5 py-4 font-medium">It only lives on the device you made it on.</p>
         )}
         <p className="mt-6 text-lg font-semibold">
-          {url && !isZero(a.claimSigner) ? "First to open and accept gets it." : "Waiting for a yes."}
+          {asking && isZero(a.lender)
+            ? "First to say yes sends it to you."
+            : url && !isZero(a.claimSigner)
+              ? "First to open and accept gets it."
+              : "Waiting for a yes."}
         </p>
       </div>
       <div className="space-y-3 px-5 pb-6 pt-5">
@@ -170,7 +183,7 @@ function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
                 tone="white"
                 className="!w-[70px] shrink-0 !px-0"
                 aria-label="Share"
-                onClick={() => navigator.share({ title: "Usora", text: `${money(a.principal)} for you`, url }).catch(() => {})}
+                onClick={() => navigator.share({ title: "Usora", text: asking ? `Can you lend me ${money(a.principal)}?` : `${money(a.principal)} for you`, url }).catch(() => {})}
               >
                 <ShareNetwork size={26} weight="fill" />
               </Button>
@@ -193,7 +206,7 @@ function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
           }}
           className="w-full py-3 font-semibold underline underline-offset-4"
         >
-          {busy ? "Cancelling…" : "Cancel and get it back"}
+          {busy ? "Cancelling…" : asking ? "Cancel request" : "Cancel and get it back"}
         </button>
       </div>
     </div>
@@ -271,6 +284,83 @@ function Accept({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
         )}
       </div>
       {step >= 0 && <Working steps={["Setting up payback", `Getting your ${money(a.principal)}`]} current={step} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- lender: answer a request
+
+function Fund({ a }: { a: Agreement }) {
+  const me = useUsora();
+  const [step, setStep] = useState(-1);
+  const [err, setErr] = useState<string | null>(null);
+  const short = me.balances && me.balances.usd < a.principal;
+
+  async function fund() {
+    if (!me.address) return;
+    setErr(null);
+    try {
+      setStep(0);
+      const allowance = (await publicClient.readContract({
+        address: TUSD_ADDRESS,
+        abi: tusdAbi,
+        functionName: "allowance",
+        args: [me.address, USORA_ADDRESS],
+      })) as bigint;
+      await me.runTx((c) =>
+        c.writeContract({ address: TUSD_ADDRESS, abi: tusdAbi, functionName: "approve", args: [USORA_ADDRESS, allowance + a.principal] }),
+      );
+      setStep(1);
+      await me.runTx((c) => c.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "fund", args: [a.id] }));
+    } catch (e) {
+      setErr(errorMessage(e));
+      setStep(-1);
+    }
+  }
+
+  return (
+    <div className="grid-paper flex min-h-full flex-col bg-sky">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 pt-6 text-center">
+        <motion.div initial={{ scale: 0.5, rotate: -12 }} animate={{ scale: 1, rotate: 0 }} className="w-full max-w-[230px]">
+          <AskArt />
+        </motion.div>
+        <h1 className="mt-3" data-testid="headline">
+          <span className="text-lg font-semibold">Can you lend me</span>
+          <span className="chunk block" style={{ fontSize: fit(money(a.principal), 320, 58) }}>
+            {money(a.principal)}
+          </span>
+        </h1>
+        {a.note && <p className="text-lg font-medium">{a.note}</p>}
+        <p className="text-sm font-medium">From {shortAddr(a.borrower)}</p>
+      </div>
+
+      <div className="mt-5 rounded-t-[30px] border-t-[2.5px] border-ink bg-white px-5 pb-[max(24px,env(safe-area-inset-bottom))] pt-6">
+        <ul className="mb-6 space-y-3.5 font-medium" data-testid="terms">
+          <Term tone="bg-leaf" icon={<HandCoins size={24} weight="fill" />}>
+            You get back <b>{money(a.totalRepay)}</b>
+          </Term>
+          <Term tone="bg-sun" icon={<CalendarCheck size={24} weight="fill" />}>
+            <b>
+              {a.installments} × {money(a.totalRepay / BigInt(a.installments))}
+            </b>
+            , {intervalLabel(a.interval)}
+          </Term>
+          <Term tone="bg-bubble" icon={<Handshake size={24} weight="fill" />}>
+            It’s a promise. Only lend to people you trust.
+          </Term>
+        </ul>
+        {me.authenticated ? (
+          <div className="space-y-3">
+            <ErrorNote>{err ?? (short ? `You have ${money(me.balances!.usd)}` : null)}</ErrorNote>
+            <Button tone="leaf" onClick={fund} disabled={!me.address || !me.balances || short} data-testid="fund">
+              Send {money(a.principal)}
+            </Button>
+          </div>
+        ) : (
+          <SignInButtons tone="sun" />
+        )}
+      </div>
+      {step >= 0 && <Working steps={["Getting it ready", `Sending ${money(a.principal)}`]} current={step} />}
     </div>
   );
 }

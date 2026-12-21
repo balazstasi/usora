@@ -1,6 +1,7 @@
 "use client";
 
-import { ArrowSquareOut, Check, Copy, Plus, SignOut } from "@phosphor-icons/react";
+import { ArrowSquareOut, Check, Copy, Export, Plus, SignOut } from "@phosphor-icons/react";
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { CoinFace } from "@/components/art";
 import { Onboarding } from "@/components/Onboarding";
@@ -47,6 +48,11 @@ export default function Me() {
           Get $1,000 play money
         </Button>
         <ErrorNote>{note}</ErrorNote>
+        {me.address && (
+          <Link href="/out" className="pop press flex min-h-[58px] items-center justify-center gap-2.5 rounded-[20px] bg-white text-lg font-bold">
+            <Export size={24} weight="fill" /> Move money out
+          </Link>
+        )}
         {me.address && (
           <div className="line divide-y-[2.5px] divide-ink overflow-hidden rounded-[22px]">
             <Item

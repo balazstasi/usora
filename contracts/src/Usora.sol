@@ -11,6 +11,8 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 /// @notice A lender escrows `principal`. The recipient receives it only by accepting the
 ///         agreement, which requires authorising the contract to collect `totalRepay` in
 ///         `installments` equal parts, one every `interval` seconds after acceptance.
+///         It also works the other way round: a borrower posts a request with a payback plan
+///         and whoever funds it becomes the lender.
 ///         Anyone (a keeper, the lender, the borrower) can trigger collection of due installments.
 contract Usora is ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -20,7 +22,8 @@ contract Usora is ReentrancyGuard {
         Open, // funded, waiting for the recipient to accept
         Active, // accepted, installments running
         Repaid, // all installments collected
-        Cancelled // lender withdrew before acceptance
+        Cancelled, // creator withdrew before the other side said yes
+        Requested // borrower asked, waiting for a lender to fund it
     }
 
     struct Agreement {
@@ -57,6 +60,17 @@ contract Usora is ReentrancyGuard {
         uint32 installments,
         uint64 interval
     );
+    event Requested(
+        uint256 indexed id,
+        address indexed borrower,
+        address indexed lender,
+        address token,
+        uint256 principal,
+        uint256 totalRepay,
+        uint32 installments,
+        uint64 interval
+    );
+    event Funded(uint256 indexed id, address indexed lender, uint64 acceptedAt);
     event Accepted(uint256 indexed id, address indexed borrower, uint64 acceptedAt);
     event Cancelled(uint256 indexed id);
     event InstallmentPaid(uint256 indexed id, uint32 indexed number, uint256 amount, address payer);
@@ -87,10 +101,7 @@ contract Usora is ReentrancyGuard {
         address claimSigner,
         string calldata note
     ) external nonReentrant returns (uint256 id) {
-        if (
-            token == address(0) || principal == 0 || totalRepay < installments || installments == 0
-                || installments > MAX_INSTALLMENTS || interval < MIN_INTERVAL || bytes(note).length > 140
-        ) revert InvalidTerms();
+        _checkTerms(token, principal, totalRepay, installments, interval, note);
         if (borrower == address(0) && claimSigner == address(0)) revert InvalidTerms();
         if (borrower == msg.sender) revert InvalidTerms();
 
@@ -121,13 +132,101 @@ contract Usora is ReentrancyGuard {
         emit Created(id, msg.sender, borrower, token, principal, totalRepay, installments, interval);
     }
 
+    /// @notice Withdraw an offer nobody accepted, or a request nobody funded.
     function cancel(uint256 id) external nonReentrant {
         Agreement storage a = _get(id);
+        if (a.status == Status.Requested) {
+            if (msg.sender != a.borrower) revert OnlyBorrower();
+            a.status = Status.Cancelled;
+            emit Cancelled(id);
+            return;
+        }
         if (msg.sender != a.lender) revert OnlyLender();
         if (a.status != Status.Open) revert WrongStatus(a.status);
         a.status = Status.Cancelled;
         IERC20(a.token).safeTransfer(a.lender, a.principal);
         emit Cancelled(id);
+    }
+
+    function _checkTerms(
+        address token,
+        uint128 principal,
+        uint128 totalRepay,
+        uint32 installments,
+        uint64 interval,
+        string calldata note
+    ) internal pure {
+        if (
+            token == address(0) || principal == 0 || totalRepay < installments || installments == 0
+                || installments > MAX_INSTALLMENTS || interval < MIN_INTERVAL || bytes(note).length > 140
+        ) revert InvalidTerms();
+    }
+
+    // ---------------------------------------------------------------- request / fund
+
+    /// @notice Ask for money with a promise to pay it back. Posting the request is the borrower's
+    ///         consent to the terms, so funding it starts the plan straight away.
+    /// @param lender the only wallet allowed to fund it, or address(0) for anyone
+    function request(
+        address token,
+        uint128 principal,
+        uint128 totalRepay,
+        uint32 installments,
+        uint64 interval,
+        address lender,
+        string calldata note
+    ) external nonReentrant returns (uint256 id) {
+        _checkTerms(token, principal, totalRepay, installments, interval, note);
+        if (lender == msg.sender) revert InvalidTerms();
+        _checkAllowance(token, msg.sender, totalRepay);
+
+        id = _agreements.length;
+        _agreements.push(
+            Agreement({
+                lender: lender,
+                borrower: msg.sender,
+                claimSigner: address(0),
+                token: token,
+                principal: principal,
+                totalRepay: totalRepay,
+                repaid: 0,
+                installments: installments,
+                paidCount: 0,
+                interval: interval,
+                createdAt: uint64(block.timestamp),
+                acceptedAt: 0,
+                status: Status.Requested,
+                note: note
+            })
+        );
+        _borrowed[msg.sender].push(id);
+        if (lender != address(0)) _lent[lender].push(id);
+
+        emit Requested(id, msg.sender, lender, token, principal, totalRepay, installments, interval);
+    }
+
+    /// @notice Fund a request. The principal goes straight from the caller to the borrower.
+    function fund(uint256 id) external nonReentrant {
+        Agreement storage a = _get(id);
+        if (a.status != Status.Requested) revert WrongStatus(a.status);
+        if (msg.sender == a.borrower) revert NotRecipient();
+        if (a.lender == address(0)) {
+            a.lender = msg.sender;
+            _lent[msg.sender].push(id);
+        } else if (msg.sender != a.lender) {
+            revert OnlyLender();
+        }
+        _checkAllowance(a.token, a.borrower, a.totalRepay);
+
+        a.status = Status.Active;
+        a.acceptedAt = uint64(block.timestamp);
+        IERC20(a.token).safeTransferFrom(msg.sender, a.borrower, a.principal);
+        emit Funded(id, msg.sender, a.acceptedAt);
+    }
+
+    function _checkAllowance(address token, address borrower, uint256 required) internal view {
+        uint256 allowance = IERC20(token).allowance(borrower, address(this));
+        if (allowance < required) revert AllowanceTooLow(required, allowance);
     }
 
     // ---------------------------------------------------------------- accept
@@ -157,8 +256,7 @@ contract Usora is ReentrancyGuard {
             revert NotRecipient();
         }
 
-        uint256 allowance = IERC20(a.token).allowance(msg.sender, address(this));
-        if (allowance < a.totalRepay) revert AllowanceTooLow(a.totalRepay, allowance);
+        _checkAllowance(a.token, msg.sender, a.totalRepay);
 
         a.status = Status.Active;
         a.acceptedAt = uint64(block.timestamp);

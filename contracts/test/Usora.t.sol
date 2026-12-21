@@ -190,4 +190,79 @@ contract UsoraTest is Test {
         for (uint32 i; i < n; ++i) sum += usora.installmentAmount(id, i);
         assertEq(sum, total);
     }
+
+    function _request(address from, address only) internal returns (uint256 id) {
+        vm.startPrank(from);
+        usd.approve(address(usora), 110e6);
+        id = usora.request(address(usd), 100e6, 110e6, 2, 60, only, "laptop");
+        vm.stopPrank();
+    }
+
+    function test_requestFundedAndRepaid() public {
+        uint256 id = _request(borrower, address(0));
+        assertEq(uint8(usora.get(id).status), uint8(Usora.Status.Requested));
+        assertEq(usora.borrowedBy(borrower)[0], id);
+        assertFalse(usora.isCollectable(id));
+
+        vm.prank(lender);
+        usora.fund(id);
+        assertEq(usd.balanceOf(borrower), 1_100e6);
+        assertEq(usd.balanceOf(address(usora)), 0);
+        assertEq(usora.get(id).lender, lender);
+        assertEq(usora.lentBy(lender)[0], id);
+
+        vm.warp(vm.getBlockTimestamp() + 120);
+        assertEq(usora.collect(id), 2);
+        assertEq(uint8(usora.get(id).status), uint8(Usora.Status.Repaid));
+        assertEq(usd.balanceOf(lender), 10_010e6);
+    }
+
+    function test_requestGuards() public {
+        vm.prank(borrower);
+        vm.expectRevert(abi.encodeWithSelector(Usora.AllowanceTooLow.selector, 110e6, 0));
+        usora.request(address(usd), 100e6, 110e6, 2, 60, address(0), "");
+
+        uint256 id = _request(borrower, lender);
+        assertEq(usora.lentBy(lender).length, 1);
+        vm.prank(stranger);
+        vm.expectRevert(Usora.OnlyLender.selector);
+        usora.fund(id);
+        vm.prank(borrower);
+        vm.expectRevert(Usora.NotRecipient.selector);
+        usora.fund(id);
+        // a request can't be "accepted", and can't be collected before it is funded
+        vm.prank(lender);
+        vm.expectRevert(abi.encodeWithSelector(Usora.WrongStatus.selector, Usora.Status.Requested));
+        usora.accept(id, "");
+        vm.expectRevert(abi.encodeWithSelector(Usora.WrongStatus.selector, Usora.Status.Requested));
+        usora.collect(id);
+
+        vm.prank(lender);
+        usora.fund(id);
+        assertEq(usora.lentBy(lender).length, 1); // not listed twice
+        vm.prank(lender);
+        vm.expectRevert(abi.encodeWithSelector(Usora.WrongStatus.selector, Usora.Status.Active));
+        usora.fund(id);
+    }
+
+    function test_fundFailsIfBorrowerRevokedApproval() public {
+        uint256 id = _request(borrower, address(0));
+        vm.prank(borrower);
+        usd.approve(address(usora), 0);
+        vm.prank(lender);
+        vm.expectRevert(abi.encodeWithSelector(Usora.AllowanceTooLow.selector, 110e6, 0));
+        usora.fund(id);
+    }
+
+    function test_onlyBorrowerCancelsRequest() public {
+        uint256 id = _request(borrower, lender);
+        vm.prank(lender);
+        vm.expectRevert(Usora.OnlyBorrower.selector);
+        usora.cancel(id);
+        vm.prank(borrower);
+        usora.cancel(id);
+        vm.prank(lender);
+        vm.expectRevert(abi.encodeWithSelector(Usora.WrongStatus.selector, Usora.Status.Cancelled));
+        usora.fund(id);
+    }
 }
