@@ -19,9 +19,9 @@ export function Providers({ children }: { children: ReactNode }) {
       config={{
         appearance: {
           theme: "light",
-          accentColor: "#1f4d3a",
-          landingHeader: "Sign in to Usora",
-          loginMessage: "No crypto experience needed. We'll set up a wallet for you.",
+          accentColor: "#552cb7",
+          landingHeader: "Hop in",
+          loginMessage: "We make the wallet for you.",
           walletChainType: "ethereum-only",
           walletList: ["detected_ethereum_wallets", "metamask", "coinbase_wallet", "base_account"],
         },

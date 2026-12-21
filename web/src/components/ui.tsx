@@ -1,59 +1,69 @@
 "use client";
 
-import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { ArrowLeft, WarningCircle } from "@phosphor-icons/react";
+import { animate, motion } from "motion/react";
+import Link from "next/link";
+import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { money } from "@/lib/format";
+import { CoinFace, SendArt } from "./art";
 
-type Variant = "primary" | "secondary" | "ghost" | "danger";
+const TONES = {
+  sun: "bg-sun",
+  bubble: "bg-bubble",
+  tomato: "bg-tomato",
+  leaf: "bg-leaf",
+  sky: "bg-sky",
+  grape: "bg-grape text-white",
+  white: "bg-white",
+} as const;
+export type Tone = keyof typeof TONES;
 
 export function Button({
-  variant = "primary",
+  tone = "sun",
   busy,
+  icon,
   className = "",
   children,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean }) {
-  const styles: Record<Variant, string> = {
-    primary: "bg-forest text-forest-ink hover:bg-[#173d2e] disabled:bg-ink-faint",
-    secondary: "bg-card text-ink ring-1 ring-rule hover:ring-ink-faint disabled:text-ink-faint",
-    ghost: "text-ink-soft hover:text-ink hover:bg-paper-deep",
-    danger: "bg-card text-brick ring-1 ring-brick/30 hover:bg-brick-soft",
-  };
+}: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone; busy?: boolean; icon?: ReactNode }) {
   return (
     <button
+      type="button"
       {...rest}
       disabled={rest.disabled || busy}
-      className={`inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-[15px] font-medium transition-colors disabled:cursor-not-allowed ${styles[variant]} ${className}`}
+      className={`pop press flex min-h-[58px] w-full items-center justify-center gap-2.5 rounded-[20px] px-5 text-lg font-bold disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-500 ${TONES[tone]} ${className}`}
     >
-      {busy && <Spinner />}
+      {busy ? <CoinFace className="size-8 animate-bounce" /> : icon}
       {children}
     </button>
   );
 }
 
-export function Spinner({ className = "" }: { className?: string }) {
+export function IconButton({ label, className = "", children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   return (
-    <span
-      aria-hidden
-      className={`inline-block size-4 animate-spin rounded-full border-2 border-current border-r-transparent ${className}`}
-    />
+    <button type="button" aria-label={label} title={label} {...rest} className={`line grid size-12 shrink-0 place-items-center rounded-full bg-white ${className}`}>
+      {children}
+    </button>
   );
 }
 
-export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`rounded-2xl bg-card ring-1 ring-rule/80 ${className}`}>{children}</div>;
-}
-
-export function Eyebrow({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-faint ${className}`}>{children}</div>;
-}
-
-export function Pill({ tone = "neutral", children }: { tone?: "neutral" | "green" | "amber" | "red"; children: ReactNode }) {
-  const t = {
-    neutral: "bg-paper-deep text-ink-soft",
-    green: "bg-forest-soft text-forest",
-    amber: "bg-amber-soft text-amber",
-    red: "bg-brick-soft text-brick",
-  }[tone];
-  return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${t}`}>{children}</span>;
+export function TopBar({ onBack, children }: { onBack?: () => void; children?: ReactNode }) {
+  const cls = "line grid size-12 shrink-0 place-items-center rounded-full bg-white";
+  return (
+    <div className="flex h-[76px] shrink-0 items-center gap-3 px-5">
+      {onBack ? (
+        <button type="button" onClick={onBack} aria-label="Back" className={cls}>
+          <ArrowLeft size={22} weight="bold" />
+        </button>
+      ) : (
+        <Link href="/" aria-label="Home" className={cls}>
+          <ArrowLeft size={22} weight="bold" />
+        </Link>
+      )}
+      <div className="flex flex-1 items-center justify-end gap-2">{children}</div>
+    </div>
+  );
 }
 
 export function useNow(tickMs = 1000) {
@@ -65,47 +75,99 @@ export function useNow(tickMs = 1000) {
   return now;
 }
 
-export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
-  const [done, setDone] = useState(false);
+/** Money that rolls to its new value. */
+export function Money({ value, testId, className = "" }: { value: bigint; testId?: string; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const from = useRef(value);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || from.current === value) return;
+    const ctl = animate(Number(from.current), Number(value), {
+      duration: 0.7,
+      ease: "easeOut",
+      onUpdate: (v) => (el.textContent = money(BigInt(Math.round(v)))),
+      onComplete: () => (el.textContent = money(value)),
+    });
+    from.current = value;
+    return () => {
+      ctl.stop();
+      el.textContent = money(value);
+    };
+  }, [value]);
+  // Rendered once; the effect above owns the text afterwards.
+  const [initial] = useState(() => money(value));
   return (
-    <Button
-      variant="secondary"
-      type="button"
-      onClick={async () => {
-        await navigator.clipboard.writeText(text);
-        setDone(true);
-        setTimeout(() => setDone(false), 1600);
-      }}
-    >
-      {done ? "Copied" : label}
-    </Button>
+    <span ref={ref} data-testid={testId} className={className}>
+      {initial}
+    </span>
   );
 }
 
 export function ErrorNote({ children }: { children: ReactNode }) {
   if (!children) return null;
   return (
-    <p role="alert" className="rounded-xl bg-brick-soft px-4 py-3 text-sm text-brick">
+    <motion.p initial={{ x: -10 }} animate={{ x: 0 }} role="alert" className="line flex items-center gap-2 rounded-2xl bg-white px-4 py-3 text-sm font-medium">
+      <WarningCircle size={22} weight="fill" className="shrink-0 text-tomato" />
       {children}
-    </p>
+    </motion.p>
   );
 }
 
-export function Steps({ steps, current }: { steps: string[]; current: number }) {
+export function Loading() {
   return (
-    <ol className="space-y-2 text-sm">
-      {steps.map((s, i) => (
-        <li key={s} className={`flex items-center gap-3 ${i > current ? "text-ink-faint" : "text-ink"}`}>
-          <span
-            className={`grid size-5 place-items-center rounded-full text-[11px] ${
-              i < current ? "bg-forest text-forest-ink" : i === current ? "ring-1 ring-forest text-forest" : "ring-1 ring-rule"
-            }`}
-          >
-            {i < current ? "✓" : i === current ? <Spinner className="size-3 border" /> : i + 1}
-          </span>
-          {s}
-        </li>
+    <div className="grid flex-1 place-items-center bg-sun" role="status" aria-label="Loading">
+      <CoinFace className="size-20 animate-bounce" />
+    </div>
+  );
+}
+
+/** Covers the app while a transaction runs. */
+export function Working({ steps, current }: { steps: string[]; current: number }) {
+  return createPortal(
+    <motion.div
+      initial={{ y: "100%" }}
+      animate={{ y: 0 }}
+      className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-sky px-8 text-center"
+      role="status"
+    >
+      <SendArt className="w-64" />
+      <p className="chunk mt-6 text-3xl">{steps[Math.min(current, steps.length - 1)]}</p>
+      <div className="mt-7 flex gap-2.5">
+        {steps.map((s, i) => (
+          <motion.span key={s} animate={{ width: i === current ? 44 : 16 }} className={`line h-4 rounded-full ${i <= current ? "bg-sun" : "bg-white"}`} />
+        ))}
+      </div>
+    </motion.div>,
+    document.getElementById("shell")!,
+  );
+}
+
+const BITS = ["#ffc567", "#fb7da8", "#fd5a46", "#552cb7", "#00995e", "#058cd7"];
+
+export function Confetti() {
+  const [bits] = useState(() =>
+    Array.from({ length: 36 }, (_, i) => ({
+      x: Math.random() * 400 - 200,
+      y: 260 + Math.random() * 420,
+      r: Math.random() * 720 - 360,
+      d: Math.random() * 0.25,
+      c: BITS[i % BITS.length],
+      round: i % 3 === 0,
+    })),
+  );
+  return createPortal(
+    <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-20 h-full overflow-hidden motion-reduce:hidden">
+      {bits.map((b, i) => (
+        <motion.span
+          key={i}
+          initial={{ x: 0, y: 120, rotate: 0, scale: 0 }}
+          animate={{ x: b.x, y: [120, 20, b.y + 300], rotate: b.r, scale: 1 }}
+          transition={{ duration: 2.2, delay: b.d, ease: "easeOut" }}
+          className={`absolute left-1/2 top-0 h-4 w-3 border-2 border-ink ${b.round ? "rounded-full" : ""}`}
+          style={{ background: b.c }}
+        />
       ))}
-    </ol>
+    </div>,
+    document.getElementById("shell")!,
   );
 }
