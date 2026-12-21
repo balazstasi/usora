@@ -1,26 +1,32 @@
 "use client";
 
+import { Airplane, Backspace, CalendarBlank, Gift, House, Link as LinkIcon, Lock, Minus, Pizza, Plus, Wallet } from "@phosphor-icons/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { isAddress, parseEventLogs, zeroAddress, type Address } from "viem";
-import { tusdAbi, usoraAbi } from "@/lib/abi";
-import { TUSD_ADDRESS, USORA_ADDRESS, publicClient } from "@/lib/chain";
-import { installmentAmount, newClaimKey } from "@/lib/agreements";
-import { INTERVALS, dateTime, errorMessage, money, parseMoney } from "@/lib/format";
+import { Onboarding } from "@/components/Onboarding";
+import { Button, ErrorNote, Loading, TopBar, Working } from "@/components/ui";
 import { useUsora } from "@/hooks/useUsora";
-import { Button, Card, ErrorNote, Eyebrow, Spinner, Steps } from "@/components/ui";
+import { tusdAbi, usoraAbi } from "@/lib/abi";
+import { installmentAmount, newClaimKey } from "@/lib/agreements";
+import { TUSD_ADDRESS, USORA_ADDRESS, publicClient } from "@/lib/chain";
+import { INTERVALS, errorMessage, fit, intervalLabel, money, parseMoney } from "@/lib/format";
 
-const PRESETS = [
-  { label: "Same amount", pct: 0 },
-  { label: "+5%", pct: 5 },
-  { label: "+10%", pct: 10 },
+const BG = ["bg-sun", "bg-sky", "bg-bubble"];
+const NOTES = [
+  ["Rent", House],
+  ["Trip", Airplane],
+  ["Food", Pizza],
+  ["Gift", Gift],
 ] as const;
 
 export default function NewAgreement() {
   const me = useUsora();
   const router = useRouter();
 
-  const [amount, setAmount] = useState("100");
+  const [screen, setScreen] = useState(0);
+  const [amount, setAmount] = useState("");
   const [preset, setPreset] = useState<number | "custom">(0);
   const [customRepay, setCustomRepay] = useState("");
   const [count, setCount] = useState(3);
@@ -34,35 +40,26 @@ export default function NewAgreement() {
   const principal = parseMoney(amount);
   const repay = useMemo(() => {
     if (preset === "custom") return parseMoney(customRepay);
-    if (principal === null) return null;
-    return principal + (principal * BigInt(preset)) / 100n;
+    return principal === null ? null : principal + (principal * BigInt(preset)) / 100n;
   }, [preset, customRepay, principal]);
 
-  const problems: string[] = [];
-  if (principal === null || principal <= 0n) problems.push("Enter how much you want to send.");
-  else if (me.balances && principal > me.balances.usd) problems.push("That's more than your balance.");
-  if (repay === null) problems.push("Enter how much comes back.");
-  else if (principal !== null && repay < principal) problems.push("Payback should be at least the amount you send.");
-  if (!Number.isInteger(count) || count < 1 || count > 120) problems.push("Choose between 1 and 120 payments.");
-  if (mode === "address") {
-    if (!isAddress(recipient)) problems.push("Enter a valid wallet address (0x…).");
-    else if (me.address && recipient.toLowerCase() === me.address.toLowerCase()) problems.push("You can't send to yourself.");
-  }
+  const problem = [
+    !principal ? "" : me.balances && principal > me.balances.usd ? `You have ${money(me.balances.usd)}` : null,
+    repay === null ? "How much comes back?" : principal && repay < principal ? `At least ${money(principal)}` : null,
+    mode === "link"
+      ? null
+      : !isAddress(recipient)
+        ? "Paste a wallet address"
+        : recipient.toLowerCase() === me.address?.toLowerCase()
+          ? "That's your own wallet"
+          : null,
+  ];
 
-  const now = Math.floor(Date.now() / 1000);
-  const preview =
-    repay && count >= 1
-      ? Array.from({ length: Math.min(count, 6) }, (_, i) => ({
-          i,
-          amount: installmentAmount({ totalRepay: repay, installments: count }, i),
-          due: now + interval * (i + 1),
-        }))
-      : [];
-
-  const busy = step >= 0;
+  if (!me.ready) return <Loading />;
+  if (!me.authenticated) return <Onboarding />;
 
   async function submit() {
-    if (problems.length || !principal || !repay || !me.address) return;
+    if (problem.some((p) => p !== null) || !principal || !repay || !me.address) return;
     setErr(null);
     const key = mode === "link" ? newClaimKey() : null;
     try {
@@ -91,7 +88,7 @@ export default function NewAgreement() {
             BigInt(interval),
             mode === "address" ? (recipient as Address) : zeroAddress,
             key ? key.address : zeroAddress,
-            note.trim().slice(0, 140),
+            note.trim().slice(0, 40),
           ],
         }),
       );
@@ -107,220 +104,251 @@ export default function NewAgreement() {
     }
   }
 
-  if (me.ready && !me.authenticated) {
-    return (
-      <Card className="mx-auto mt-10 max-w-md p-8 text-center">
-        <h1 className="display text-3xl">Sign in to send money</h1>
-        <p className="mt-2 text-sm text-ink-soft">It takes a few seconds. We set up a wallet for you.</p>
-        <Button className="mt-6" onClick={() => me.login()}>
-          Sign in
-        </Button>
-      </Card>
-    );
-  }
+  const each = repay ? installmentAmount({ totalRepay: repay, installments: count }, 0) : 0n;
 
   return (
-    <div className="rise grid gap-8 pt-6 lg:grid-cols-[1.2fr_1fr]">
-      <div>
-        <h1 className="display text-5xl leading-tight">Send money with a payback plan</h1>
-        <p className="mt-2 text-ink-soft">The money is held safely until they accept the plan.</p>
+    <div className={`grid-paper flex min-h-full flex-col transition-colors duration-300 ${BG[screen]}`}>
+      <TopBar onBack={screen > 0 ? () => setScreen(screen - 1) : undefined}>
+        <div className="flex gap-1.5" role="img" aria-label={`Step ${screen + 1} of 3`}>
+          {BG.map((_, i) => (
+            <motion.span key={i} animate={{ width: i === screen ? 34 : 14 }} className={`line h-3.5 rounded-full ${i <= screen ? "bg-ink" : "bg-white"}`} />
+          ))}
+        </div>
+      </TopBar>
 
-        <form
-          className="mt-8 space-y-8"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.div
+          key={screen}
+          initial={{ x: 60, opacity: 0 }}
+          animate={{ x: 0, opacity: 1 }}
+          exit={{ x: -60, opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="flex flex-1 flex-col px-5 pb-[max(24px,env(safe-area-inset-bottom))]"
         >
-          <Field label="You send" hint={me.balances ? `Balance ${money(me.balances.usd)}` : undefined}>
-            <MoneyInput value={amount} onChange={setAmount} testId="amount" />
-          </Field>
-
-          <Field label="They pay back">
-            <div className="flex flex-wrap gap-2">
-              {PRESETS.map((p) => (
-                <Chip key={p.label} active={preset === p.pct} onClick={() => setPreset(p.pct)}>
-                  {p.label}
-                  {principal ? <span className="num ml-1 text-ink-faint">{money(principal + (principal * BigInt(p.pct)) / 100n)}</span> : null}
-                </Chip>
-              ))}
-              <Chip active={preset === "custom"} onClick={() => setPreset("custom")}>
-                Custom
-              </Chip>
-            </div>
-            {preset === "custom" && (
-              <div className="mt-3">
-                <MoneyInput value={customRepay} onChange={setCustomRepay} testId="custom-repay" placeholder="Total to be paid back" />
-              </div>
-            )}
-          </Field>
-
-          <div className="grid gap-8 sm:grid-cols-2">
-            <Field label="Number of payments">
-              <div className="flex items-center gap-2">
-                <button type="button" className="size-11 rounded-full ring-1 ring-rule hover:bg-paper-deep" onClick={() => setCount((c) => Math.max(1, c - 1))} aria-label="Fewer payments">
-                  −
-                </button>
-                <input
-                  className="num h-11 w-16 rounded-xl bg-card text-center text-lg ring-1 ring-rule focus:ring-forest focus:outline-none"
-                  inputMode="numeric"
-                  value={count}
-                  onChange={(e) => setCount(Number(e.target.value.replace(/\D/g, "")) || 0)}
-                  data-testid="count"
-                  aria-label="Number of payments"
-                />
-                <button type="button" className="size-11 rounded-full ring-1 ring-rule hover:bg-paper-deep" onClick={() => setCount((c) => Math.min(120, c + 1))} aria-label="More payments">
-                  +
-                </button>
-              </div>
-            </Field>
-            <Field label="How often">
-              <select
-                className="h-11 w-full rounded-xl bg-card px-3 ring-1 ring-rule focus:ring-forest focus:outline-none"
-                value={interval}
-                onChange={(e) => setIntervalSec(Number(e.target.value))}
-                data-testid="interval"
-              >
-                {INTERVALS.map((i) => (
-                  <option key={i.seconds} value={i.seconds}>
-                    {i.label}
-                    {i.demo ? " (demo)" : ""}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-
-          <Field label="What's it for?" hint="Optional, both of you will see it">
-            <input
-              className="h-11 w-full rounded-xl bg-card px-4 ring-1 ring-rule focus:ring-forest focus:outline-none"
-              maxLength={140}
-              placeholder="e.g. Moving deposit"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              data-testid="note"
-            />
-          </Field>
-
-          <Field label="Who can accept it">
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Choice active={mode === "link"} onClick={() => setMode("link")} title="Anyone I send the link to" text="Easiest. They sign in with email, Google or a wallet." />
-              <Choice active={mode === "address"} onClick={() => setMode("address")} title="A specific wallet" text="Only that wallet address can accept." />
-            </div>
-            {mode === "address" && (
-              <input
-                className="mt-3 h-11 w-full rounded-xl bg-card px-4 font-mono text-sm ring-1 ring-rule focus:ring-forest focus:outline-none"
-                placeholder="0x…"
-                value={recipient}
-                onChange={(e) => setRecipient(e.target.value.trim())}
-                data-testid="recipient"
-              />
-            )}
-          </Field>
-        </form>
-      </div>
-
-      <aside className="lg:sticky lg:top-6 lg:self-start">
-        <Card className="p-6">
-          <Eyebrow>Summary</Eyebrow>
-          {principal && repay ? (
+          {screen === 0 && (
             <>
-              <p className="mt-3 text-lg leading-snug" data-testid="summary">
-                You send <b className="num">{money(principal)}</b> now. They pay back{" "}
-                <b className="num">{money(repay)}</b> in {count} payment{count > 1 ? "s" : ""} of about{" "}
-                <b className="num">{money(installmentAmount({ totalRepay: repay, installments: Math.max(count, 1) }, 0))}</b>,{" "}
-                {INTERVALS.find((i) => i.seconds === interval)?.label.toLowerCase()}, starting{" "}
-                {INTERVALS.find((i) => i.seconds === interval)?.short} after they accept.
-              </p>
-              {repay > principal && (
-                <p className="mt-2 text-sm text-forest num">You earn {money(repay - principal)}.</p>
-              )}
-              <div className="mt-5 space-y-2 text-sm">
-                {preview.map((r) => (
-                  <div key={r.i} className="flex items-baseline">
-                    <span className="w-6 text-ink-faint num">{r.i + 1}</span>
-                    <span className="text-ink-soft">{dateTime(r.due)}</span>
-                    <span className="leader" />
-                    <span className="num">{money(r.amount)}</span>
-                  </div>
-                ))}
-                {count > preview.length && <div className="text-ink-faint">…and {count - preview.length} more</div>}
-                <div className="pt-1 text-xs text-ink-faint">Dates are estimates. The schedule starts when they accept.</div>
+              <h1 className="chunk pt-2 text-center text-2xl">How much?</h1>
+              <div className="flex min-h-28 flex-1 flex-col items-center justify-center">
+                <label className="chunk flex max-w-full items-center justify-center" style={{ fontSize: fit(`$${amount}0`, 330, 76) }}>
+                  <span>$</span>
+                  <input
+                    autoFocus
+                    inputMode="none"
+                    placeholder="0"
+                    aria-label="Amount in dollars"
+                    value={amount}
+                    onChange={(e) => setAmount(cleanAmount(e.target.value))}
+                    onKeyDown={(e) => e.key === "Enter" && problem[0] === null && setScreen(1)}
+                    style={{ width: `${Math.max(1, amount.length) * 0.76 + 0.2}em`, padding: "0 0.06em", boxShadow: "none" }}
+                    className="min-w-0 bg-transparent text-left !outline-none placeholder:text-black/35"
+                    data-testid="amount"
+                  />
+                </label>
+                <p className="mt-2 h-6 font-semibold" role="status">{problem[0]}</p>
               </div>
+              <Keypad value={amount} onChange={setAmount} />
+              <Button tone="tomato" className="mt-5" disabled={problem[0] !== null} onClick={() => setScreen(1)} data-testid="next-1">
+                Next
+              </Button>
             </>
-          ) : (
-            <p className="mt-3 text-ink-soft">Fill in the amounts to see the plan.</p>
           )}
 
-          <div className="mt-6 space-y-3">
-            {problems.length > 0 && !busy && <p className="text-sm text-ink-soft">{problems[0]}</p>}
-            <ErrorNote>{err}</ErrorNote>
-            {busy ? (
-              <Steps steps={["Authorizing the amount", "Locking it in the agreement", "Preparing your link"]} current={step} />
-            ) : (
-              <Button className="w-full py-3 text-base" disabled={problems.length > 0 || !me.address} onClick={submit} data-testid="create">
-                {me.address ? `Send ${principal ? money(principal) : ""} with this plan` : <><Spinner /> Setting up your wallet</>}
+          {screen === 1 && (
+            <>
+              <h1 className="chunk pt-2 text-center text-2xl">Payback plan</h1>
+              <div className="flex flex-1 flex-col justify-center gap-[clamp(14px,3vh,28px)] py-4">
+                <Group label="Total back">
+                  <div className="grid grid-cols-4 gap-2">
+                    {[0, 5, 10].map((p) => (
+                      <Pick key={p} on={preset === p} onClick={() => setPreset(p)}>
+                        {p ? `+${p}%` : "Same"}
+                      </Pick>
+                    ))}
+                    <Pick on={preset === "custom"} onClick={() => setPreset("custom")}>
+                      Other
+                    </Pick>
+                  </div>
+                  {preset === "custom" && (
+                    <input
+                      autoFocus
+                      inputMode="decimal"
+                      placeholder={principal ? money(principal) : "$0"}
+                      aria-label="Total paid back"
+                      value={customRepay}
+                      onChange={(e) => setCustomRepay(cleanAmount(e.target.value))}
+                      className="line chunk mt-3 h-14 w-full rounded-2xl bg-white text-center text-2xl"
+                      data-testid="custom-repay"
+                    />
+                  )}
+                </Group>
+
+                <Group label="Payments">
+                  <div className="flex items-center justify-between gap-3">
+                    <Round label="Fewer payments" onClick={() => setCount(Math.max(1, count - 1))}>
+                      <Minus size={24} weight="bold" />
+                    </Round>
+                    <input
+                      inputMode="numeric"
+                      aria-label="Number of payments"
+                      value={count}
+                      onChange={(e) => setCount(Math.min(120, Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1)))}
+                      className="chunk w-28 bg-transparent text-center text-5xl"
+                      data-testid="count"
+                    />
+                    <Round label="More payments" onClick={() => setCount(Math.min(120, count + 1))}>
+                      <Plus size={24} weight="bold" />
+                    </Round>
+                  </div>
+                </Group>
+
+                <Group label="Every">
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {INTERVALS.map((i) => (
+                      <Pick key={i.seconds} on={interval === i.seconds} onClick={() => setIntervalSec(i.seconds)} testId={`interval-${i.seconds}`}>
+                        <span className="text-[13px]">{i.chip}</span>
+                      </Pick>
+                    ))}
+                  </div>
+                </Group>
+              </div>
+              <Button tone="sun" disabled={problem[1] !== null} onClick={() => setScreen(2)} data-testid="next-2">
+                {problem[1] ?? `${count} × ${money(each)}`}
               </Button>
-            )}
-          </div>
-        </Card>
-      </aside>
+            </>
+          )}
+
+          {screen === 2 && principal && repay && (
+            <>
+              <div className="pop mt-2 rounded-[26px] bg-white" data-testid="summary">
+                <div className="grid grid-cols-2 text-center">
+                  <div className="border-r-[2.5px] border-dashed border-ink py-5">
+                    <p className="font-semibold">Goes out</p>
+                    <p className="chunk mt-1" style={{ fontSize: fit(money(principal), 142, 27) }}>{money(principal)}</p>
+                  </div>
+                  <div className="py-5">
+                    <p className="font-semibold">Comes back</p>
+                    <p className="chunk mt-1" style={{ fontSize: fit(money(repay), 142, 27) }}>{money(repay)}</p>
+                  </div>
+                </div>
+                <p className="flex items-center justify-center gap-2 rounded-b-[23px] border-t-[2.5px] border-ink bg-sun py-3 font-semibold">
+                  <CalendarBlank size={22} weight="fill" />
+                  {count} × {money(each)}, {intervalLabel(interval)}
+                </p>
+              </div>
+
+              <div className="flex flex-1 flex-col justify-center gap-6 py-6">
+                <Group label="What for?">
+                  <div className="mb-2.5 grid grid-cols-4 gap-2">
+                    {NOTES.map(([n, Icon]) => (
+                      <Pick key={n} on={note === n} onClick={() => setNote(note === n ? "" : n)} label={n}>
+                        <Icon size={26} weight="fill" />
+                      </Pick>
+                    ))}
+                  </div>
+                  <input
+                    maxLength={40}
+                    placeholder="Or type it"
+                    aria-label="What is it for?"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    className="line h-14 w-full rounded-2xl bg-white px-4 text-base font-medium placeholder:text-neutral-500"
+                    data-testid="note"
+                  />
+                </Group>
+                <Group label="Who gets it?">
+                  <div className="grid grid-cols-2 gap-2">
+                    <Pick on={mode === "link"} onClick={() => setMode("link")}>
+                      <LinkIcon size={22} weight="bold" /> Share a link
+                    </Pick>
+                    <Pick on={mode === "address"} onClick={() => setMode("address")}>
+                      <Wallet size={22} weight="fill" /> One wallet
+                    </Pick>
+                  </div>
+                  {mode === "address" && (
+                    <input
+                      autoFocus
+                      placeholder="0x…"
+                      aria-label="Wallet address"
+                      value={recipient}
+                      onChange={(e) => setRecipient(e.target.value.trim())}
+                      className="line mt-2.5 h-14 w-full rounded-2xl bg-white px-4 text-base font-medium placeholder:text-neutral-500"
+                      data-testid="recipient"
+                    />
+                  )}
+                </Group>
+              </div>
+              <div className="space-y-3">
+                <ErrorNote>{err}</ErrorNote>
+                <Button tone="sun" disabled={problem[2] !== null || !me.address} icon={<Lock size={24} weight="fill" />} onClick={submit} data-testid="create">
+                  {problem[2] ?? `Send ${money(principal)}`}
+                </Button>
+              </div>
+            </>
+          )}
+        </motion.div>
+      </AnimatePresence>
+      {step >= 0 && <Working steps={["Getting it ready", "Locking it in", "Making your link"]} current={step} />}
     </div>
   );
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+/** Digits with at most one dot and two decimals. */
+function cleanAmount(raw: string) {
+  const [whole, ...rest] = raw.replace(/[^\d.]/g, "").split(".");
+  const int = whole.replace(/^0+(?=\d)/, "").slice(0, 7);
+  return rest.length ? `${int || "0"}.${rest.join("").slice(0, 2)}` : int;
+}
+
+function Keypad({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <div>
-      <div className="mb-2 flex items-baseline justify-between">
-        <label className="text-sm font-semibold">{label}</label>
-        {hint && <span className="text-xs text-ink-faint">{hint}</span>}
-      </div>
+    <div className="grid grid-cols-3 gap-2">
+      {["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "del"].map((k) => (
+        <motion.button
+          key={k}
+          type="button"
+          tabIndex={-1}
+          whileTap={{ scale: 0.88, backgroundColor: "#fff" }}
+          aria-label={k === "del" ? "Delete" : k}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => onChange(k === "del" ? value.slice(0, -1) : cleanAmount(value + k))}
+          className="chunk grid h-[58px] place-items-center rounded-2xl text-[1.7rem]"
+        >
+          {k === "del" ? <Backspace size={30} weight="fill" /> : k}
+        </motion.button>
+      ))}
+    </div>
+  );
+}
+
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label}>
+      <p className="mb-2.5 text-lg font-bold">{label}</p>
       {children}
     </div>
   );
 }
 
-function MoneyInput({ value, onChange, testId, placeholder }: { value: string; onChange: (v: string) => void; testId: string; placeholder?: string }) {
+function Pick({ on, onClick, children, label, testId }: { on: boolean; onClick: () => void; children: ReactNode; label?: string; testId?: string }) {
   return (
-    <div className="flex h-16 items-center rounded-2xl bg-card px-5 ring-1 ring-rule focus-within:ring-2 focus-within:ring-forest">
-      <span className="display text-3xl text-ink-faint">$</span>
-      <input
-        className="display num ml-2 w-full bg-transparent text-4xl outline-none placeholder:text-ink-faint/50"
-        inputMode="decimal"
-        value={value}
-        placeholder={placeholder ?? "0"}
-        onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))}
-        data-testid={testId}
-        aria-label={placeholder ?? "Amount in dollars"}
-      />
-    </div>
-  );
-}
-
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
+    <motion.button
       type="button"
+      whileTap={{ scale: 0.92 }}
       onClick={onClick}
-      aria-pressed={active}
-      className={`rounded-full px-4 py-2 text-sm transition-colors ${active ? "bg-ink text-paper" : "bg-card ring-1 ring-rule hover:ring-ink-faint"}`}
+      aria-pressed={on}
+      aria-label={label}
+      data-testid={testId}
+      className={`line flex h-14 items-center justify-center gap-2 rounded-2xl font-bold transition-colors duration-100 ${on ? "bg-ink text-white" : "bg-white"}`}
     >
       {children}
-    </button>
+    </motion.button>
   );
 }
 
-function Choice({ active, onClick, title, text }: { active: boolean; onClick: () => void; title: string; text: string }) {
+function Round({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`rounded-2xl p-4 text-left transition-colors ${active ? "bg-forest-soft ring-2 ring-forest" : "bg-card ring-1 ring-rule hover:ring-ink-faint"}`}
-    >
-      <div className="text-sm font-semibold">{title}</div>
-      <div className="mt-1 text-xs text-ink-soft">{text}</div>
+    <button type="button" aria-label={label} onClick={onClick} className="pop press grid size-[60px] place-items-center rounded-full bg-white">
+      {children}
     </button>
   );
 }

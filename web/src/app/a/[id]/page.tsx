@@ -1,40 +1,27 @@
 "use client";
 
-import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { ArrowSquareOut, CalendarCheck, Check, Copy, HandCoins, Lightning, ShareNetwork } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
+import { useParams } from "next/navigation";
+import { QRCodeSVG } from "qrcode.react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { zeroAddress, type Hex } from "viem";
-import { tusdAbi, usoraAbi } from "@/lib/abi";
-import { TUSD_ADDRESS, USORA_ADDRESS, explorer, publicClient } from "@/lib/chain";
-import { claimUrl, fetchAgreement, readClaimKey, schedule, signClaim, type Agreement } from "@/lib/agreements";
-import { dateTime, errorMessage, intervalLabel, money, relative, shortAddr } from "@/lib/format";
+import { AcceptArt, CrownArt, SleepyArt, WorriedArt } from "@/components/art";
+import { SignInButtons } from "@/components/Onboarding";
+import { PunchCard } from "@/components/PunchCard";
+import { Button, Confetti, ErrorNote, Loading, TopBar, Working, useNow } from "@/components/ui";
 import { useUsora } from "@/hooks/useUsora";
-import { statusPill } from "@/components/Dashboard";
-import { Button, Card, CopyButton, ErrorNote, Eyebrow, Spinner, Steps, useNow } from "@/components/ui";
+import { tusdAbi, usoraAbi } from "@/lib/abi";
+import { claimUrl, fetchAgreement, readClaimKey, schedule, signClaim, type Agreement } from "@/lib/agreements";
+import { TUSD_ADDRESS, USORA_ADDRESS, explorer, publicClient } from "@/lib/chain";
+import { dateTime, errorMessage, fit, intervalLabel, money, relative } from "@/lib/format";
 
-export default function Page() {
-  return (
-    <Suspense fallback={<Loading />}>
-      <AgreementPage />
-    </Suspense>
-  );
-}
-
-function Loading() {
-  return (
-    <div className="grid min-h-[50vh] place-items-center text-ink-faint">
-      <Spinner />
-    </div>
-  );
-}
-
-function AgreementPage() {
+export default function AgreementPage() {
   const { id: idParam } = useParams<{ id: string }>();
-  const isNew = useSearchParams().get("new") === "1";
   const id = /^\d+$/.test(idParam) ? BigInt(idParam) : null;
   const me = useUsora();
-  const now = useNow(1000);
+  const now = useNow();
 
   const q = useQuery({
     queryKey: ["agreement", idParam],
@@ -43,289 +30,182 @@ function AgreementPage() {
     queryFn: () => fetchAgreement(id!),
     retry: 1,
   });
+  const a = q.data;
 
   const [claimKey, setClaimKey] = useState<Hex | null>(null);
   useEffect(() => {
-    const fromHash = readClaimKey(window.location.hash);
-    const stored = localStorage.getItem(`usora:key:${idParam}`) as Hex | null;
-    setClaimKey(fromHash ?? stored);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hash and localStorage are only readable after mount
+    setClaimKey(readClaimKey(window.location.hash) ?? (localStorage.getItem(`usora:key:${idParam}`) as Hex | null));
   }, [idParam]);
 
   // When a payment is due, ask the keeper to collect it (at most every 20s).
   const lastPoke = useRef(0);
-  const a = q.data;
   useEffect(() => {
     if (!a || a.status !== "Active") return;
-    const dueCount = Math.min(a.installments, Math.floor((now - a.acceptedAt) / a.interval));
-    if (dueCount > a.paidCount && now - lastPoke.current > 20) {
+    const due = Math.min(a.installments, Math.floor((now - a.acceptedAt) / a.interval));
+    if (due > a.paidCount && now - lastPoke.current > 20) {
       lastPoke.current = now;
       fetch("/api/keeper", { method: "POST", body: JSON.stringify({ id: a.id.toString() }) }).catch(() => {});
     }
   }, [a, now]);
 
-  if (id === null || q.isError) {
-    return (
-      <Card className="mx-auto mt-10 max-w-md p-8 text-center">
-        <h1 className="display text-3xl">Agreement not found</h1>
-        <p className="mt-2 text-sm text-ink-soft">Check the link you were sent.</p>
-      </Card>
-    );
-  }
-  if (!a) return <Loading />;
+  // Celebrate only when it happens in front of you, not on every visit.
+  const seen = useRef<string | null>(null);
+  const [party, setParty] = useState(0);
+  const status = a?.status;
+  useEffect(() => {
+    if (!status) return;
+     
+    if (seen.current && seen.current !== status && (status === "Active" || status === "Repaid")) setParty((p) => p + 1);
+    seen.current = status;
+  }, [status]);
+
+  if (id === null || (q.isError && !a)) return <Message art={<WorriedArt className="w-60" />} title="Not found" text="Check the link you got." />;
+  if (!a || !me.ready) return <Loading />;
 
   const mine = me.address?.toLowerCase();
   const isLender = mine === a.lender.toLowerCase();
   const isBorrower = mine === a.borrower.toLowerCase();
-  const linkMode = a.claimSigner !== zeroAddress;
-  const canClaim = a.status === "Open" && !isLender && (isBorrower || (a.borrower === zeroAddress && !!claimKey));
+
+  if (a.status === "Cancelled") return <Message art={<SleepyArt className="w-60" />} title="Cancelled" text="The money went back." />;
+
+  if (a.status === "Open") {
+    if (isLender) return <Share a={a} claimKey={claimKey} />;
+    if (me.authenticated && !me.address) return <Loading />;
+    const canClaim = isBorrower || (a.borrower === zeroAddress && !!claimKey);
+    if (me.authenticated && !canClaim)
+      return (
+        <Message
+          art={<WorriedArt className="w-60" />}
+          title="Not for this wallet"
+          text={a.borrower === zeroAddress ? "Open the full link you were sent." : "It was sent to another wallet."}
+        />
+      );
+    return <Accept a={a} claimKey={claimKey} />;
+  }
 
   return (
-    <div className="rise grid gap-8 pt-6 lg:grid-cols-[1.3fr_1fr]">
-      <div className="space-y-8">
-        <div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Eyebrow>Agreement #{a.id.toString()}</Eyebrow>
-            {statusPill(a, now)}
-          </div>
-          <h1 className="display mt-3 text-[clamp(2.5rem,6vw,4.25rem)] leading-none num" data-testid="headline">
-            {money(a.principal)} <span className="text-ink-faint">→</span> {money(a.totalRepay)}
-          </h1>
-          {a.note && <p className="mt-3 text-lg text-ink-soft">“{a.note}”</p>}
-          <Terms a={a} isLender={isLender} isBorrower={isBorrower} />
-        </div>
-
-        <Ledger a={a} now={now} />
-        <Parties a={a} isLender={isLender} isBorrower={isBorrower} />
-      </div>
-
-      <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start">
-        {a.status === "Open" && isLender && <ShareCard a={a} claimKey={claimKey} isNew={isNew} linkMode={linkMode} />}
-        {a.status === "Open" && isLender && <CancelCard a={a} />}
-        {a.status === "Open" && !isLender && (
-          canClaim || !me.authenticated ? (
-            <AcceptCard a={a} claimKey={claimKey} canClaim={canClaim} />
-          ) : (
-            <Card className="p-6 text-sm text-ink-soft">
-              {a.borrower !== zeroAddress
-                ? "This agreement is meant for a different wallet."
-                : "Open this page from the exact link you were sent to accept it."}
-            </Card>
-          )
-        )}
-        {a.status === "Active" && <ActiveCard a={a} now={now} isBorrower={isBorrower} isLender={isLender} />}
-        {a.status === "Repaid" && (
-          <Card className="p-6">
-            <div className="display text-3xl text-forest">Fully repaid</div>
-            <p className="mt-2 text-sm text-ink-soft num">
-              All {a.installments} payments, {money(a.repaid)} in total, went back to the lender.
-            </p>
-          </Card>
-        )}
-        {a.status === "Cancelled" && (
-          <Card className="p-6 text-sm text-ink-soft">The sender cancelled this offer and got the money back.</Card>
-        )}
-        <Link href="/" className="block px-1 text-sm text-ink-soft underline decoration-rule underline-offset-4 hover:text-ink">
-          ← Back to overview
-        </Link>
-      </aside>
-    </div>
-  );
-}
-
-function Terms({ a, isLender, isBorrower }: { a: Agreement; isLender: boolean; isBorrower: boolean }) {
-  const each = a.totalRepay / BigInt(a.installments);
-  const recipientView = !isLender && (isBorrower || a.status === "Open");
-  const plan = (
     <>
-      <b className="num">{money(a.totalRepay)}</b> in <b>{a.installments}</b> payment{a.installments > 1 ? "s" : ""} of about{" "}
-      <b className="num">{money(each)}</b>, {intervalLabel(a.interval)}
-      {a.acceptedAt ? `, from ${dateTime(a.acceptedAt + a.interval)}` : ", the first one a period after accepting"}
+      <Running a={a} now={now} isBorrower={isBorrower} />
+      {party > 0 && <Confetti key={party} />}
     </>
   );
-  return (
-    <p className="mt-5 max-w-2xl text-[17px] leading-relaxed" data-testid="terms">
-      {isLender ? (
-        <>
-          You send <b className="num">{money(a.principal)}</b>. They pay you back {plan}. Payments are collected automatically
-          from their balance on each due date.
-        </>
-      ) : recipientView ? (
-        <>
-          You receive <b className="num">{money(a.principal)}</b>. You pay back {plan}. Payments are collected automatically from
-          your balance on each due date.
-        </>
-      ) : (
-        <>
-          The recipient got <b className="num">{money(a.principal)}</b> and pays back {plan}.
-        </>
-      )}
-    </p>
-  );
 }
 
-function Ledger({ a, now }: { a: Agreement; now: number }) {
-  const rows = schedule(a, now);
-  const pct = Math.round((Number(a.repaid) / Number(a.totalRepay)) * 100);
+function Message({ art, title, text }: { art: ReactNode; title: string; text: string }) {
   return (
-    <Card className="p-6">
-      <div className="flex items-baseline justify-between">
-        <Eyebrow>Payback schedule</Eyebrow>
-        <span className="num text-sm text-ink-soft" data-testid="progress">
-          {money(a.repaid)} of {money(a.totalRepay)} repaid
-        </span>
-      </div>
-      <div className="mt-3 h-2 overflow-hidden rounded-full bg-paper-deep">
-        <div className="h-full rounded-full bg-forest transition-all duration-700" style={{ width: `${pct}%` }} />
-      </div>
-      <ol className="mt-5 space-y-3">
-        {rows.map((r) => (
-          <li key={r.index} className="flex items-baseline text-sm" data-testid={`installment-${r.index}`} data-state={r.state}>
-            <span className="num w-7 text-ink-faint">{r.index + 1}</span>
-            <span className={r.state === "paid" ? "text-ink-soft" : ""}>
-              {a.acceptedAt ? dateTime(r.due, a.interval < 3600) : `~${dateTime(r.due)}`}
-            </span>
-            <span className="leader" />
-            <span className={`num font-medium ${r.state === "paid" ? "text-ink-soft line-through decoration-ink-faint/50" : ""}`}>
-              {money(r.amount)}
-            </span>
-            <span className="ml-3 w-24 text-right text-xs">
-              {r.state === "paid" && <span className="text-forest">Paid ✓</span>}
-              {r.state === "due" && <span className="text-amber">Collecting…</span>}
-              {r.state === "late" && <span className="text-brick">Late</span>}
-              {r.state === "upcoming" && <span className="text-ink-faint">{a.acceptedAt ? relative(r.due, now) : "Scheduled"}</span>}
-            </span>
-          </li>
-        ))}
-      </ol>
-    </Card>
-  );
-}
-
-function Parties({ a, isLender, isBorrower }: { a: Agreement; isLender: boolean; isBorrower: boolean }) {
-  const row = (label: string, addr: string, you: boolean) => (
-    <div className="flex items-baseline justify-between gap-4 text-sm">
-      <span className="text-ink-soft">{label}</span>
-      {addr === zeroAddress ? (
-        <span className="text-ink-faint">Whoever accepts the link</span>
-      ) : (
-        <a href={explorer.address(addr)} target="_blank" rel="noreferrer" className="font-mono text-xs underline decoration-rule underline-offset-2">
-          {shortAddr(addr)}
-          {you ? " (you)" : ""}
-        </a>
-      )}
-    </div>
-  );
-  return (
-    <div className="space-y-2 border-t border-rule pt-5">
-      {row("Sender", a.lender, isLender)}
-      {row("Recipient", a.borrower, isBorrower)}
-      <div className="flex items-baseline justify-between gap-4 text-sm">
-        <span className="text-ink-soft">Contract</span>
-        <a href={explorer.address(USORA_ADDRESS)} target="_blank" rel="noreferrer" className="font-mono text-xs underline decoration-rule underline-offset-2">
-          {shortAddr(USORA_ADDRESS)} on Base Sepolia
-        </a>
+    <div className="grid-paper flex min-h-full flex-col bg-blush">
+      <TopBar />
+      <div className="flex flex-1 flex-col items-center justify-center px-8 pb-24 text-center">
+        {art}
+        <h1 className="chunk mt-4 text-3xl">{title}</h1>
+        <p className="mt-2 text-lg">{text}</p>
       </div>
     </div>
   );
 }
 
-function ShareCard({ a, claimKey, isNew, linkMode }: { a: Agreement; claimKey: Hex | null; isNew: boolean; linkMode: boolean }) {
-  const [origin, setOrigin] = useState("");
-  useEffect(() => setOrigin(window.location.origin), []);
-  const url = linkMode ? (claimKey ? claimUrl(origin, a.id, claimKey) : null) : `${origin}/a/${a.id}`;
+function ChainLink({ a }: { a: Agreement }) {
   return (
-    <Card className="p-6">
-      <div className="display text-3xl">{isNew ? "Your money is locked in." : "Waiting for them to accept"}</div>
-      <p className="mt-2 text-sm text-ink-soft">
-        Send this link to the person. When they accept the plan, the money goes to them and the schedule starts.
-      </p>
-      {url ? (
-        <>
-          <div className="mt-4 break-all rounded-xl bg-paper-deep px-3 py-2 font-mono text-xs" data-testid="claim-link">
-            {url}
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <CopyButton text={url} label="Copy link" />
-            {typeof navigator !== "undefined" && "share" in navigator && (
+    <a
+      href={explorer.address(isZero(a.borrower) ? USORA_ADDRESS : a.borrower)}
+      target="_blank"
+      rel="noreferrer"
+      aria-label="See it on Base"
+      title="See it on Base"
+      className="line grid size-12 place-items-center rounded-full bg-white"
+    >
+      <ArrowSquareOut size={22} weight="bold" />
+    </a>
+  );
+}
+const isZero = (x: string) => x === zeroAddress;
+
+// ---------------------------------------------------------------- lender: hand over the link
+
+function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
+  const me = useUsora();
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const url = !isZero(a.claimSigner)
+    ? claimKey && claimUrl(window.location.origin, a.id, claimKey)
+    : `${window.location.origin}/a/${a.id}`;
+
+  const copy = async () => {
+    await navigator.clipboard.writeText(url!);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div className="grid-paper flex min-h-full flex-col bg-leaf">
+      <TopBar>
+        <ChainLink a={a} />
+      </TopBar>
+      <div className="flex flex-1 flex-col items-center justify-center px-5 text-center">
+        <h1 className="chunk text-[2.1rem]">{url ? "Now share it" : "Link not here"}</h1>
+        {url ? (
+          <motion.div initial={{ rotate: -8, scale: 0.7 }} animate={{ rotate: -2, scale: 1 }} className="pop mt-6 rounded-[28px] bg-white p-5" data-testid="claim-link" data-url={url}>
+            <QRCodeSVG value={url} size={212} level="M" title="Scan to open the link" />
+            <p className="chunk mt-4 text-2xl">{money(a.principal)}</p>
+            {a.note && <p className="font-medium">{a.note}</p>}
+          </motion.div>
+        ) : (
+          <p className="line mt-5 rounded-2xl bg-white px-5 py-4 font-medium">It only lives on the device you made it on.</p>
+        )}
+        <p className="mt-6 text-lg font-semibold">
+          {url && !isZero(a.claimSigner) ? "First to open and accept gets it." : "Waiting for a yes."}
+        </p>
+      </div>
+      <div className="space-y-3 px-5 pb-6 pt-5">
+        <ErrorNote>{err}</ErrorNote>
+        {url && (
+          <div className="flex gap-3">
+            <Button tone="sun" icon={copied ? <Check size={24} weight="bold" /> : <Copy size={24} weight="bold" />} onClick={copy}>
+              {copied ? "Copied" : "Copy link"}
+            </Button>
+            {"share" in navigator && (
               <Button
-                variant="secondary"
-                onClick={() => navigator.share({ title: "Usora", text: `I'm sending you ${money(a.principal)} with a payback plan`, url }).catch(() => {})}
+                tone="white"
+                className="!w-[70px] shrink-0 !px-0"
+                aria-label="Share"
+                onClick={() => navigator.share({ title: "Usora", text: `${money(a.principal)} for you`, url }).catch(() => {})}
               >
-                Share…
+                <ShareNetwork size={26} weight="fill" />
               </Button>
             )}
           </div>
-          {linkMode && <p className="mt-3 text-xs text-ink-faint">Anyone with this link can accept, so share it only with the right person.</p>}
-        </>
-      ) : (
-        <p className="mt-4 rounded-xl bg-amber-soft px-3 py-2 text-sm text-amber">
-          The link is stored on the device you created it on. Open Usora there to copy it, or cancel and create a new one.
-        </p>
-      )}
-    </Card>
-  );
-}
-
-function CancelCard({ a }: { a: Agreement }) {
-  const me = useUsora();
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  return (
-    <div className="px-1">
-      <ErrorNote>{err}</ErrorNote>
-      <button
-        className="text-sm text-brick underline decoration-brick/30 underline-offset-4 disabled:opacity-50"
-        disabled={busy}
-        onClick={async () => {
-          setErr(null);
-          setBusy(true);
-          try {
-            await me.runTx((c) => c.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "cancel", args: [a.id] }));
-          } catch (e) {
-            setErr(errorMessage(e));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {busy ? "Cancelling…" : `Cancel and get ${money(a.principal)} back`}
-      </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setErr(null);
+            setBusy(true);
+            try {
+              await me.runTx((c) => c.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "cancel", args: [a.id] }));
+            } catch (e) {
+              setErr(errorMessage(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="w-full py-3 font-semibold underline underline-offset-4"
+        >
+          {busy ? "Cancelling…" : "Cancel and get it back"}
+        </button>
+      </div>
     </div>
   );
 }
 
-function AcceptCard({ a, claimKey, canClaim }: { a: Agreement; claimKey: Hex | null; canClaim: boolean }) {
+// ---------------------------------------------------------------- recipient: say yes
+
+function Accept({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
   const me = useUsora();
   const [step, setStep] = useState(-1);
   const [err, setErr] = useState<string | null>(null);
-  const [agreed, setAgreed] = useState(false);
-  const [guestBusy, setGuestBusy] = useState(false);
-
-  if (!me.authenticated) {
-    return (
-      <Card className="p-6">
-        <div className="display text-3xl">Someone is sending you {money(a.principal)}</div>
-        <p className="mt-2 text-sm text-ink-soft">Sign in to read the plan and accept it. It takes a few seconds and you don't need any crypto.</p>
-        <div className="mt-5 flex flex-col gap-2">
-          <Button onClick={() => me.login()} data-testid="accept-signin">Sign in with email or Google</Button>
-          <Button
-            variant="secondary"
-            busy={guestBusy}
-            onClick={async () => {
-              setGuestBusy(true);
-              try {
-                await me.loginAsGuest();
-              } finally {
-                setGuestBusy(false);
-              }
-            }}
-          >
-            Continue as guest
-          </Button>
-        </div>
-      </Card>
-    );
-  }
 
   async function accept() {
     if (!me.address) return;
@@ -343,9 +223,8 @@ function AcceptCard({ a, claimKey, canClaim }: { a: Agreement; claimKey: Hex | n
         c.writeContract({ address: TUSD_ADDRESS, abi: tusdAbi, functionName: "approve", args: [USORA_ADDRESS, allowance + a.totalRepay] }),
       );
       setStep(1);
-      const sig = a.borrower === zeroAddress && claimKey ? await signClaim(claimKey, a.id, me.address) : "0x";
+      const sig = isZero(a.borrower) && claimKey ? await signClaim(claimKey, a.id, me.address) : "0x";
       await me.runTx((c) => c.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "accept", args: [a.id, sig] }));
-      setStep(2);
     } catch (e) {
       setErr(errorMessage(e));
       setStep(-1);
@@ -353,114 +232,122 @@ function AcceptCard({ a, claimKey, canClaim }: { a: Agreement; claimKey: Hex | n
   }
 
   return (
-    <Card className="p-6">
-      <div className="display text-3xl">Accept {money(a.principal)}?</div>
-      <ul className="mt-4 space-y-2 text-sm text-ink-soft">
-        <li>• You receive <b className="text-ink num">{money(a.principal)}</b> right away.</li>
-        <li>
-          • You pay back <b className="text-ink num">{money(a.totalRepay)}</b>: {a.installments} payment{a.installments > 1 ? "s" : ""},{" "}
-          {intervalLabel(a.interval)}.
-        </li>
-        <li>• Each payment is collected from your Usora balance on its due date. Keep enough in it.</li>
-      </ul>
-      <label className="mt-5 flex cursor-pointer items-start gap-3 text-sm">
-        <input
-          type="checkbox"
-          className="mt-0.5 size-4 accent-[var(--forest)]"
-          checked={agreed}
-          onChange={(e) => setAgreed(e.target.checked)}
-          data-testid="agree"
-        />
-        I agree to this payback plan.
-      </label>
-      <div className="mt-5 space-y-3">
-        <ErrorNote>{err}</ErrorNote>
-        {step >= 0 ? (
-          <Steps steps={["Authorizing the payback plan", `Receiving ${money(a.principal)}`, "Done"]} current={step} />
+    <div className="grid-paper flex min-h-full flex-col bg-bubble">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 pt-6 text-center">
+        <motion.div initial={{ scale: 0.5, rotate: -12 }} animate={{ scale: 1, rotate: 0 }} className="w-full max-w-[250px]">
+          <AcceptArt />
+        </motion.div>
+        <h1 className="mt-3" data-testid="headline">
+          <span className="text-lg font-semibold">For you</span>
+          <span className="chunk block" style={{ fontSize: fit(money(a.principal), 320, 58) }}>{money(a.principal)}</span>
+        </h1>
+        {a.note && <p className="text-lg font-medium">{a.note}</p>}
+      </div>
+
+      <div className="mt-5 rounded-t-[30px] border-t-[2.5px] border-ink bg-white px-5 pb-[max(24px,env(safe-area-inset-bottom))] pt-6">
+        <ul className="mb-6 space-y-3.5 font-medium" data-testid="terms">
+          <Term tone="bg-sun" icon={<HandCoins size={24} weight="fill" />}>
+            Pay back <b>{money(a.totalRepay)}</b>
+          </Term>
+          <Term tone="bg-sky" icon={<CalendarCheck size={24} weight="fill" />}>
+            <b>
+              {a.installments} × {money(a.totalRepay / BigInt(a.installments))}
+            </b>
+            , {intervalLabel(a.interval)}
+          </Term>
+          <Term tone="bg-tomato" icon={<Lightning size={24} weight="fill" />}>
+            Taken from your balance automatically
+          </Term>
+        </ul>
+        {me.authenticated ? (
+          <div className="space-y-3">
+            <ErrorNote>{err}</ErrorNote>
+            <Button tone="leaf" onClick={accept} disabled={!me.address} data-testid="accept">
+              Agree and get {money(a.principal)}
+            </Button>
+          </div>
         ) : (
-          <Button className="w-full py-3 text-base" disabled={!agreed || !canClaim || !me.address} onClick={accept} data-testid="accept">
-            Accept and receive {money(a.principal)}
-          </Button>
+          <SignInButtons tone="sun" />
         )}
       </div>
-    </Card>
+      {step >= 0 && <Working steps={["Setting up payback", `Getting your ${money(a.principal)}`]} current={step} />}
+    </div>
   );
 }
 
-function ActiveCard({ a, now, isBorrower, isLender }: { a: Agreement; now: number; isBorrower: boolean; isLender: boolean }) {
+function Term({ tone, icon, children }: { tone: string; icon: ReactNode; children: ReactNode }) {
+  return (
+    <li className="flex items-center gap-3.5">
+      <span className={`line grid size-11 shrink-0 place-items-center rounded-xl ${tone}`}>{icon}</span>
+      <span>{children}</span>
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------- both: watch it come back
+
+function Running({ a, now, isBorrower }: { a: Agreement; now: number; isBorrower: boolean }) {
   const me = useUsora();
-  const [busy, setBusy] = useState<"pay" | "collect" | null>(null);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const rows = schedule(a, now);
   const next = rows.find((r) => r.state !== "paid");
-  const due = rows.filter((r) => r.state === "due" || r.state === "late");
-  const short = isBorrower && me.balances && next && me.balances.usd < next.amount;
+  const done = a.status === "Repaid";
+  const late = next?.state === "late";
+  const low = isBorrower && next && me.balances && me.balances.usd < next.amount;
 
   return (
-    <Card className="p-6">
-      {next && (
-        <>
-          <Eyebrow>Next payment</Eyebrow>
-          <div className="mt-2 display num text-4xl" data-testid="next-amount">
-            {money(next.amount)}
-          </div>
-          <div className="mt-1 text-sm text-ink-soft num" data-testid="next-due">
-            {next.due > now ? `due ${relative(next.due, now)} · ${dateTime(next.due, a.interval < 3600)}` : "due now, collecting…"}
-          </div>
-        </>
-      )}
-      {isLender && <p className="mt-4 text-sm text-ink-soft">Payments arrive in your balance automatically. You don't need to do anything.</p>}
-      {short && (
-        <p className="mt-4 rounded-xl bg-amber-soft px-3 py-2 text-sm text-amber">
-          Your balance is lower than the next payment. Add money before the due date so it isn't late.
-        </p>
-      )}
-      <div className="mt-5 space-y-2">
-        <ErrorNote>{err}</ErrorNote>
-        {isBorrower && (
+    <div className={`grid-paper flex min-h-full flex-col transition-colors duration-500 ${done ? "bg-leaf" : late ? "bg-tomato" : "bg-sky"}`}>
+      <TopBar>
+        <ChainLink a={a} />
+      </TopBar>
+      <div className="flex flex-1 flex-col justify-center px-5 pb-6">
+        <div className="pb-6 text-center">
+          {done ? (
+            <>
+              <CrownArt className="mx-auto w-52" />
+              <h1 className="chunk mt-1 text-[2.4rem]">Fully repaid</h1>
+            </>
+          ) : (
+            next && (
+              <>
+                <p className="text-lg font-semibold">{late ? "Late" : "Next"}</p>
+                <h1 className="chunk" style={{ fontSize: fit(money(next.amount), 320, 62) }} data-testid="next-amount">
+                  {money(next.amount)}
+                </h1>
+                <p className="mt-1.5 text-lg font-semibold tabular-nums" data-testid="next-due">
+                  {next.due > now ? relative(next.due, now) : late ? dateTime(next.due) : "Collecting now"}
+                </p>
+              </>
+            )
+          )}
+        </div>
+        <PunchCard a={a} rows={rows} now={now} />
+      </div>
+      {isBorrower && !done && (
+        <div className="space-y-3 px-5 pb-6">
+          <ErrorNote>{err ?? (low ? "Balance too low for the next payment." : null)}</ErrorNote>
           <Button
-            variant="secondary"
-            className="w-full"
-            busy={busy === "pay"}
+            tone="sun"
+            busy={busy}
+            icon={<Lightning size={24} weight="fill" />}
             onClick={async () => {
               setErr(null);
-              setBusy("pay");
+              setBusy(true);
               try {
                 await me.runTx((c) => c.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "payNext", args: [a.id] }));
               } catch (e) {
                 setErr(errorMessage(e));
               } finally {
-                setBusy(null);
+                setBusy(false);
               }
             }}
             data-testid="pay-next"
           >
-            Pay the next {next ? money(next.amount) : ""} now
+            Pay next now
           </Button>
-        )}
-        {due.length > 0 && (
-          <Button
-            variant="ghost"
-            className="w-full"
-            busy={busy === "collect"}
-            onClick={async () => {
-              setErr(null);
-              setBusy("collect");
-              try {
-                const r = await fetch("/api/keeper", { method: "POST", body: JSON.stringify({ id: a.id.toString() }) });
-                const j = await r.json();
-                if (!j.ok) throw new Error(j.error);
-              } catch (e) {
-                setErr(errorMessage(e));
-              } finally {
-                setBusy(null);
-              }
-            }}
-          >
-            Collect due payment now
-          </Button>
-        )}
-      </div>
-    </Card>
+        </div>
+      )}
+    </div>
   );
 }

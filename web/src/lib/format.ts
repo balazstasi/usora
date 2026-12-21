@@ -18,11 +18,11 @@ export function parseMoney(input: string): bigint | null {
 }
 
 export const INTERVALS = [
-  { seconds: 60, label: "Every minute", short: "a minute", demo: true },
-  { seconds: 300, label: "Every 5 minutes", short: "5 minutes", demo: true },
-  { seconds: 86_400, label: "Every day", short: "a day", demo: false },
-  { seconds: 604_800, label: "Every week", short: "a week", demo: false },
-  { seconds: 2_592_000, label: "Every 30 days", short: "30 days", demo: false },
+  { seconds: 60, label: "Every minute", chip: "1 min" },
+  { seconds: 300, label: "Every 5 minutes", chip: "5 min" },
+  { seconds: 86_400, label: "Every day", chip: "Day" },
+  { seconds: 604_800, label: "Every week", chip: "Week" },
+  { seconds: 2_592_000, label: "Every 30 days", chip: "30 days" },
 ] as const;
 
 export function intervalLabel(seconds: number) {
@@ -69,3 +69,6 @@ export function errorMessage(e: unknown): string {
   if (/insufficient funds/i.test(raw)) return "Not enough gas money yet. Give it a few seconds and try again.";
   return raw.split("\n")[0].slice(0, 220);
 }
+
+/** Font size (px) that keeps a display-font number inside `width` px. */
+export const fit = (text: string, width: number, max: number) => Math.min(max, Math.floor(width / (Math.max(1, text.length) * 0.72)));
