@@ -11,6 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - run: curl -fsS --max-time 90 "${APP_URL:-https://usora.vercel.app}/api/keeper"
+      - name: Collect due installments
+        if: ${{ vars.APP_URL != '' }}
+        run: curl -fsS --max-time 90 "$APP_URL/api/keeper"
         env:
           APP_URL: ${{ vars.APP_URL }}
