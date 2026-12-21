@@ -1,0 +1,5 @@
+allowBuilds:
+  "@reown/appkit": false
+  esbuild: true
+  sharp: false
+  unrs-resolver: false
