@@ -4,6 +4,7 @@
  * collects each installment as it falls due, balances are checked at the end.
  *
  *   RELAYER_PRIVATE_KEY=0x… LENDER_PK=0x… BORROWER_PK=0x… pnpm tsx scripts/onchain-e2e.ts
+ *   (set KEEPER_URL=https://… to collect through the deployed /api/keeper instead)
  */
 import { createPublicClient, createWalletClient, http, parseEther, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -75,7 +76,13 @@ async function main() {
       if (ok) break;
       await new Promise((r) => setTimeout(r, 5000));
     }
-    await wait(await relayer.writeContract({ address: USORA, abi: usoraAbi, functionName: "collect", args: [id] }));
+    if (process.env.KEEPER_URL) {
+      // exercise the deployed keeper endpoint instead of collecting directly
+      const res = await fetch(`${process.env.KEEPER_URL}/api/keeper`);
+      log("keeper", res.status, await res.text());
+    } else {
+      await wait(await relayer.writeContract({ address: USORA, abi: usoraAbi, functionName: "collect", args: [id] }));
+    }
     const a = await pub.readContract({ address: USORA, abi: usoraAbi, functionName: "get", args: [id] });
     log(`installment ${i}: paid ${a.paidCount}/${a.installments}, repaid ${a.repaid}, status ${a.status}`);
   }
