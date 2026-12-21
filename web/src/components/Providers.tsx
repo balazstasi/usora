@@ -5,7 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { chain } from "@/lib/chain";
 
-const APP_ID = process.env.NEXT_PUBLIC_PRIVY_APP_ID || "";
+// Public client id (not a secret); override per environment if needed.
+const APP_ID = process.env.NEXT_PUBLIC_PRIVY_APP_ID || "cmxxni4fq02e90il577xln3zm";
 
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(

@@ -35,5 +35,3 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc --noEmit
       - run: pnpm build
-        env:
-          NEXT_PUBLIC_PRIVY_APP_ID: ci-placeholder
