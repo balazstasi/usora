@@ -131,6 +131,9 @@ export default function NewAgreement() {
               <div className="flex min-h-28 flex-1 flex-col items-center justify-center">
                 <label className="chunk flex max-w-full items-center justify-center" style={{ fontSize: fit(`$${amount}0`, 330, 76) }}>
                   <span>$</span>
+                  {/* The hidden copy gives the field the exact width of its text. */}
+                  <span className="relative">
+                  <span aria-hidden className="invisible px-[0.1em]">{amount || "0"}</span>
                   <input
                     autoFocus
                     inputMode="none"
@@ -139,10 +142,11 @@ export default function NewAgreement() {
                     value={amount}
                     onChange={(e) => setAmount(cleanAmount(e.target.value))}
                     onKeyDown={(e) => e.key === "Enter" && problem[0] === null && setScreen(1)}
-                    style={{ width: `${Math.max(1, amount.length) * 0.76 + 0.2}em`, padding: "0 0.06em", boxShadow: "none" }}
-                    className="min-w-0 bg-transparent text-left !outline-none placeholder:text-black/35"
+                    style={{ boxShadow: "none" }}
+                    className="absolute inset-0 w-full bg-transparent px-[0.06em] !outline-none placeholder:text-black/35"
                     data-testid="amount"
                   />
+                  </span>
                 </label>
                 <p className="mt-2 h-6 font-semibold" role="status">{problem[0]}</p>
               </div>
