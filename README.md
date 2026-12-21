@@ -6,7 +6,7 @@ Send money with a payback plan attached: _"Here's $900, pay me back $990 in 3 mo
 The other person only receives the money by **accepting the plan on-chain**, which authorises the
 contract to collect each installment on its due date. After that the money flows back automatically.
 
-Live prototype on **Base Sepolia** (testnet, test dollars). Sign in with email, Google, an existing
+**Live: https://usora-hazel.vercel.app**. Runs on **Base Sepolia** (testnet, test dollars). Sign in with email, Google, an existing
 wallet, or as a guest. No crypto knowledge or gas needed.
 
 ## How it works
@@ -31,7 +31,7 @@ wallet, or as a guest. No crypto knowledge or gas needed.
   installment the borrower can now afford and never reverts for "can't pay", so keepers can batch safely.
   The borrower can also `payNext` early.
 - **Keeper**: `/api/keeper` collects whatever is due. The app calls it whenever someone views an
-  agreement with a due payment, and a GitHub Actions schedule calls it every 5 minutes.
+  agreement with a due payment, and a GitHub Actions schedule calls it every 5 minutes (set the `APP_URL` repo variable to the deployment URL).
 - **Gas & test money**: `/api/drip` tops up new wallets with a little Base Sepolia ETH and $1,000 tUSD
   from the relayer wallet, so users never think about gas.
 
@@ -64,7 +64,7 @@ pnpm install && pnpm dev
 RELAYER_PRIVATE_KEY=0x… LENDER_PK=0x… BORROWER_PK=0x… pnpm exec tsx scripts/onchain-e2e.ts
 
 # browser end-to-end test with two Privy test accounts (see e2e/run.sh)
-./e2e/run.sh https://usora.vercel.app
+./e2e/run.sh https://usora-hazel.vercel.app
 ```
 
 ### Environment
