@@ -1,7 +1,7 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
 import { isAddress, parseEther, type Address, type Hash } from "viem";
 import { tusdAbi } from "@/lib/abi";
-import { PRIVY_APP_ID, REAL_MONEY, TOKEN, publicClient } from "@/lib/chain";
+import { userOf } from "@/lib/auth";
+import { REAL_MONEY, TOKEN, publicClient } from "@/lib/chain";
 import { relayer, send } from "@/lib/relayer";
 
 export const dynamic = "force-dynamic";
@@ -19,20 +19,6 @@ const GIFTS_PER_DAY = 3;
 const lastMint = new Map<string, number>();
 const lastGas = new Map<string, number>();
 const gifts = new Map<string, number[]>();
-
-const privyKeys = createRemoteJWKSet(new URL(`https://auth.privy.io/api/v1/apps/${PRIVY_APP_ID}/jwks.json`));
-
-/** The signed-in Privy user behind this request, or null. */
-async function userOf(req: Request) {
-  const token = req.headers.get("authorization")?.replace(/^Bearer /, "");
-  if (!token) return null;
-  try {
-    const { payload } = await jwtVerify(token, privyKeys, { issuer: "privy.io", audience: PRIVY_APP_ID, algorithms: ["ES256"] });
-    return payload.sub ?? null;
-  } catch {
-    return null;
-  }
-}
 
 async function mayHaveGas(req: Request, address: Address) {
   if (!REAL_MONEY) return true;

@@ -3,8 +3,9 @@ import { getHookByToken, start } from "workflow/api";
 import { HookConflictError } from "workflow/errors";
 import { watchGuarantee, watchLoan } from "@/workflows/keeper";
 import { tusdAbi, usoraAbi } from "./abi";
-import { dueCount, fetchAgreement, fetchAgreements, graceEnds, needsGuarantor, type Agreement } from "./agreements";
+import { dueCount, fetchAgreement, fetchAgreements, graceEnds, needsGuarantor, reminderLead, type Agreement } from "./agreements";
 import { TOKEN, USORA_ADDRESS, publicClient } from "./chain";
+import { notify, takeUnsent } from "./notify";
 import { relayer, send } from "./relayer";
 
 const usora = { address: USORA_ADDRESS, abi: usoraAbi } as const;
@@ -20,11 +21,13 @@ async function mined(hash: Hash) {
 const collectMany = async (ids: readonly bigint[]) =>
   mined(await send(() => relayer().writeContract({ ...usora, functionName: "collectMany", args: [ids] })));
 
-/** Collect whatever is due on one agreement. Only sends a transaction when it would change something. */
+/** Collect whatever is due on one agreement and tell both people. Only sends a transaction when it would change something. */
 export async function collectOne(id: bigint) {
   const due = await publicClient.readContract({ ...usora, functionName: "isCollectable", args: [id] });
   const tx = due ? await collectMany([id]) : null;
-  return { a: await fetchAgreement(id), tx };
+  const a = await fetchAgreement(id);
+  await notify(a);
+  return { a, tx };
 }
 
 /** When to look at a running plan again (ms), or null when it is over. */
@@ -33,7 +36,10 @@ export function nextLook(a: Agreement, nowMs = Date.now()): number | null {
   const now = Math.floor(nowMs / 1000);
   const due = a.acceptedAt + a.interval * (a.paidCount + 1);
   const soonest = now + 10;
-  if (dueCount(a, now) <= a.paidCount) return Math.max(due + 2, soonest) * 1000;
+  if (dueCount(a, now) <= a.paidCount) {
+    const remind = due - reminderLead(a.interval);
+    return Math.max((now < remind ? remind : due) + 2, soonest) * 1000;
+  }
   // Overdue and the borrower can't pay: try often at first, then settle down to every 6 hours.
   const retry = now + Math.min(6 * 3600, Math.max(60, Math.floor((now - due) / 4)));
   const grace = graceEnds(a);
@@ -57,13 +63,14 @@ async function startOnce(token: string, run: () => Promise<unknown>) {
   }
 }
 
-/** The safety net: collect everything that is due, refund expired offers, and restart any missing timer. */
+/** The safety net: collect everything that is due, refund expired offers, restart any missing timer, send missed emails. */
 export async function sweep() {
   const count = await publicClient.readContract({ ...usora, functionName: "count" });
   const collected: string[] = [];
   const txs: Hash[] = [];
   const errors: string[] = [];
   let active = 0;
+  const unsent = new Set(await takeUnsent().catch(() => []));
   for (let from = 0n; from < count; from += BigInt(PAGE)) {
     const to = from + BigInt(PAGE) < count ? from + BigInt(PAGE) : count;
     const ids = await publicClient.readContract({ ...usora, functionName: "collectableIds", args: [from, to] });
@@ -80,6 +87,8 @@ export async function sweep() {
     const running = all.filter((a) => a.status === "Active");
     active += running.length;
     for (const r of await Promise.allSettled(running.map(watch))) if (r.status === "rejected") errors.push(String(r.reason).slice(0, 200));
+    // Last, because it matters least if time runs out.
+    for (const a of all) if (a.status === "Active" || unsent.has(a.id) || collected.includes(a.id.toString())) await notify(a);
   }
   return { scanned: Number(count), active, collected, txs, errors };
 }

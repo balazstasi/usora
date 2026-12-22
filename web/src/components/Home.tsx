@@ -6,6 +6,7 @@ import { motion } from "motion/react";
 import Link from "next/link";
 import { useEffect, type ReactNode } from "react";
 import { zeroAddress } from "viem";
+import { usePeople, type Names } from "@/hooks/usePeople";
 import { useUsora } from "@/hooks/useUsora";
 import { usoraAbi } from "@/lib/abi";
 import { dueCount, fetchAgreements, needsGuarantor, nudge, owedNow, schedule, type Agreement } from "@/lib/agreements";
@@ -39,6 +40,7 @@ export function Home() {
   const mine = useMyAgreements(me.address);
   const now = useNow();
   const items = mine.data;
+  const { people } = usePeople((items ?? []).map((i) => i.a));
 
   // If something is due on any of my agreements, nudge the keeper.
   useEffect(() => {
@@ -80,7 +82,7 @@ export function Home() {
         <ul className="space-y-3.5 px-5 pb-12 pt-6">
           {items.map((i, n) => (
             <motion.li key={`${i.role}${i.a.id}`} initial={{ y: 24, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: Math.min(n, 6) * 0.04 }}>
-              <Row {...i} now={now} />
+              <Row {...i} names={people[i.a.id.toString()]} now={now} />
             </motion.li>
           ))}
         </ul>
@@ -122,11 +124,12 @@ function Total({ tone, label, value, icon }: { tone: string; label: string; valu
   );
 }
 
-function Row({ a, role, now }: Item & { now: number }) {
+function Row({ a, role, names, now }: Item & { names?: Names; now: number }) {
   const next = schedule(a, now).find((r) => r.state !== "paid");
   const late = next?.state === "late" && a.status === "Active";
   const other = role === "lender" ? a.borrower : a.lender;
   const lender = role === "lender";
+  const name = lender ? names?.borrower : names?.lender;
   const look = {
     Open: { bg: "bg-sun", icon: <Clock size={26} weight="fill" />, text: lender ? "Waiting for a yes" : "For you, tap to accept" },
     Requested: { bg: "bg-bubble", icon: <HandCoins size={26} weight="fill" />, text: lender ? "Asked you, tap to help" : needsGuarantor(a) ? "Needs a guarantor" : "Waiting for a yes" },
@@ -146,7 +149,7 @@ function Row({ a, role, now }: Item & { now: number }) {
     <Link href={`/a/${a.id}`} className="pop press flex items-center gap-3.5 rounded-[22px] bg-white p-3" data-testid={`agreement-row-${a.id}`}>
       <span className={`line grid size-[54px] shrink-0 place-items-center rounded-2xl ${look.bg}`}>{look.icon}</span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-semibold">{a.note || (other === zeroAddress ? "Link" : shortAddr(other))}</span>
+        <span className="block truncate font-semibold">{[name, a.note].filter(Boolean).join(", ") || (other === zeroAddress ? "Link" : shortAddr(other))}</span>
         <span className="block truncate text-sm text-neutral-600">{look.text}</span>
       </span>
       <span className="shrink-0 text-right">

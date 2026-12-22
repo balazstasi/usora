@@ -9,9 +9,10 @@ import { isAddress, type Address } from "viem";
 import { AcceptArt, CrownArt, SleepyArt, WorriedArt } from "@/components/art";
 import { QrCard, ShareButtons, useCopy } from "@/components/ShareLink";
 import { Button, ErrorNote, Loading, Message, Term, TopBar, Working } from "@/components/ui";
+import { usePeople } from "@/hooks/usePeople";
 import { useUsora } from "@/hooks/useUsora";
 import { tusdAbi, usoraAbi } from "@/lib/abi";
-import { fetchAgreement, guarantorUrl, needsGuarantor, type Agreement } from "@/lib/agreements";
+import { fetchAgreement, guarantorUrl, needsGuarantor, readLinkToken, type Agreement } from "@/lib/agreements";
 import { REAL_MONEY, TOKEN, USORA_ADDRESS, chain, publicClient } from "@/lib/chain";
 import { errorMessage, fit, intervalLabel, money, shortAddr } from "@/lib/format";
 import { sendTx, topUp, usdBalance } from "@/lib/wallet";
@@ -47,6 +48,10 @@ function Guarantor() {
   const { connectWallet } = useConnectWallet({ onSuccess: ({ wallet }) => setPicked(wallet.address) });
   const q = useQuery({ queryKey: ["agreement", idParam], enabled: id !== null, refetchInterval: 3_000, queryFn: () => fetchAgreement(id!), retry: 1 });
   const a = q.data;
+  const [linkToken, setLinkToken] = useState<string | null>(null);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the hash is only readable after mount
+  useEffect(() => setLinkToken(readLinkToken(window.location.hash)), []);
+  const names = usePeople(a ? [a] : [], linkToken).people[idParam];
 
   if (id === null || (q.isError && !a)) return <Message art={<WorriedArt className="w-60" />} title="Not found" text="Check the link you got." />;
   if (!a || !me.ready) return <Loading />;
@@ -58,17 +63,17 @@ function Guarantor() {
   const wallet = wallets.find((w) => same(w.address, picked)) ?? me.wallet ?? wallets.find((w) => w.walletClientType !== "privy");
 
   if (needsGuarantor(a)) {
-    if (same(me.address, a.borrower)) return <OwnPlan a={a} />;
+    if (same(me.address, a.borrower)) return <OwnPlan a={a} t={names?.t ?? null} />;
     if (refund && isAddress(refund)) return <Transfer a={a} refundTo={refund} />;
-    return <Offer a={a} wallet={wallet} onConnect={() => connectWallet()} />;
+    return <Offer a={a} from={names?.borrower ?? null} wallet={wallet} onConnect={() => connectWallet()} />;
   }
   return <Locked a={a} wallet={wallet} onConnect={() => connectWallet()} />;
 }
 
 type WalletProps = { a: Agreement; wallet: ReturnType<typeof useWallets>["wallets"][number] | undefined; onConnect: () => void };
 
-function OwnPlan({ a }: { a: Agreement }) {
-  const url = guarantorUrl(window.location.origin, a.id);
+function OwnPlan({ a, t }: { a: Agreement; t: string | null }) {
+  const url = guarantorUrl(window.location.origin, a.id, t);
   return (
     <div className="grid-paper flex min-h-full flex-col bg-sky">
       <TopBar />
@@ -85,7 +90,7 @@ function OwnPlan({ a }: { a: Agreement }) {
 
 // ---------------------------------------------------------------- say yes
 
-function Offer({ a, wallet, onConnect }: WalletProps) {
+function Offer({ a, from, wallet, onConnect }: WalletProps & { from: string | null }) {
   const router = useRouter();
   const [step, setStep] = useState(-1);
   const [err, setErr] = useState<string | null>(null);
@@ -142,7 +147,7 @@ function Offer({ a, wallet, onConnect }: WalletProps) {
         </h1>
         <p className="font-medium">
           {a.note && `${a.note} · `}
-          {/^0x0+$/.test(a.borrower) ? "Borrower joins later" : `From ${shortAddr(a.borrower)}`}
+          {/^0x0+$/.test(a.borrower) ? "Borrower joins later" : `From ${from ? `${from} (${shortAddr(a.borrower)})` : shortAddr(a.borrower)}`}
         </p>
       </div>
       <div className="mt-5 rounded-t-[30px] border-t-[2.5px] border-ink bg-white px-5 pb-[max(24px,env(safe-area-inset-bottom))] pt-6">

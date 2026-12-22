@@ -69,6 +69,18 @@ A contract can't act on its own, so somebody has to call it when a payment is du
 3. **Backups**: opening a plan in the app collects what's due, and a GitHub Actions schedule calls the sweep too. GitHub's
    schedule is best effort and can't be relied on alone.
 
+### Names and emails
+
+Money and plans live in the contract. Names, verified email addresses and the list of sent emails live in a small
+Postgres database (`web/db/schema.sql`). Without a database or mail key those features switch off and everything else works.
+
+- **Names** are picked by people themselves and not checked, so the wallet address stays visible next to a request.
+  Loans are public and numbered, so the server only gives names to the two people in a loan, or to somebody with the link
+  they shared (its `t=` part). A wallet needs proof of ownership: known to Privy, or one signature.
+- **Emails** go to addresses Privy has verified: plan started, payment due within a day, payment received, payment late, all
+  paid. The plan timer sends them, each one once, and the daily sweep retries what failed. Plans that run in minutes only
+  send start, first late payment and end. What to send is decided in `web/src/lib/notices.ts`. People turn them off under "You".
+
 The relayer wallet pays the network fee for these calls. **If it runs out of ETH, collection stops**, so keep it topped up.
 
 ## Stack
@@ -79,6 +91,8 @@ The relayer wallet pays the network fee for these calls. **If it runs out of ETH
 | Wallets | Privy | Email / Google / guest login with auto-created embedded wallets, or connect your own (browser extension, Coinbase, WalletConnect) |
 | Contracts | Solidity 0.8 + Foundry | `contracts/src/Usora.sol`, `contracts/src/TestUSD.sol` |
 | App | Next.js 16 + viem + React Query | `web/` |
+| Database | Neon Postgres | Free, and wakes up by itself after a quiet period |
+| Email | AgentMail | Free for 100 emails a day, works without an own domain |
 | Hosting | Vercel | API routes, Workflow timers, daily cron |
 
 ## Deployed contracts (Base Sepolia, chain 84532)
@@ -95,6 +109,12 @@ cd contracts && forge test
 # app
 cd web && cp .env.example .env.local   # fill in values
 pnpm install && pnpm dev
+
+# unit tests
+pnpm test
+
+# names and emails (optional): any Postgres
+DATABASE_URL=postgres://… pnpm db:push
 
 # live backend test with throwaway wallets: the app's own timers have to collect everything
 APP_URL=http://localhost:3077 pnpm exec tsx scripts/onchain-e2e.ts
@@ -115,6 +135,9 @@ Networks and contract addresses live in `web/src/lib/chain.ts`, next to the ABI.
 | `NEXT_PUBLIC_PRIVY_APP_ID` | web | Privy app id |
 | `NEXT_PUBLIC_NETWORK` | web, optional | `base-sepolia` (default) or `base` for real money |
 | `NEXT_PUBLIC_RPC_URL` | web, optional | defaults to Base's public RPC, which is rate limited |
+| `DATABASE_URL` | web (server only), optional | Postgres for names and emails. Run `pnpm db:push` after changing the schema |
+| `LINK_SECRET` | web (server only), optional | any random string. Lets shared links show your name; changing it hides names on old links |
+| `AGENTMAIL_API_KEY`, `MAIL_INBOX` | web (server only), optional | key and sender address for emails |
 | `RELAYER_PRIVATE_KEY` | web (server only) | funds gas and runs the keeper. On testnet it must be TestUSD's `minter` |
 
 ## Switching to real money
@@ -134,4 +157,5 @@ That turns off the faucet, guest accounts and minute-long plans, and "Add money"
 - Late payments are only fully covered up to the locked amounts. A borrower can empty their wallet or revoke the approval.
 - Deposits are in the same dollars as the loan. ETH or other assets as collateral are not supported.
 - The track record belongs to a wallet, and people can make a new wallet.
+- Emails come from a shared `agentmail.to` address, so some may land in spam. An own domain fixes that.
 - One currency on one chain. Lending with interest and collecting debts is regulated in most countries.

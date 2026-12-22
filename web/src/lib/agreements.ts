@@ -96,6 +96,12 @@ export const maxOwed = (a: Pick<Agreement, "totalRepay" | "lateFee" | "installme
 const MAX_GRACE = 3 * 86_400;
 export const graceOf = (interval: number) => Math.min(interval, MAX_GRACE);
 
+/** Plans that run in minutes or hours, for trying things out. */
+export const isQuick = (interval: number) => interval < 86_400;
+
+/** How long before a payment the borrower is reminded: a day, or 6 hours for daily plans. Quick plans don't remind. */
+export const reminderLead = (interval: number) => (isQuick(interval) ? 0 : Math.min(86_400, interval / 4));
+
 const dueDate = (a: Agreement, index: number) => a.acceptedAt + a.interval * (index + 1);
 
 export const dueCount = (a: Agreement, now: number) =>
@@ -134,8 +140,6 @@ export function schedule(a: Agreement, now: number): ScheduleRow[] {
 /** Ask the server to collect what is due and keep a timer running. The daily sweep covers it if this fails. */
 export const nudge = (id: bigint) => fetch("/api/keeper", { method: "POST", body: JSON.stringify({ id: id.toString() }) }).catch(() => {});
 
-export const guarantorUrl = (origin: string, id: bigint) => `${origin}/g/${id}`;
-
 // ---------------------------------------------------------------- track record
 
 export type TrackRecord = { loans: number; repaid: number; onTime: number; late: number; overdue: number };
@@ -161,9 +165,17 @@ export function newClaimKey() {
 /** Where this browser remembers a link key it made. */
 export const claimKeySlot = (id: bigint | string) => `usora:key:${USORA_ADDRESS}:${id}`;
 
-export function claimUrl(origin: string, id: bigint, pk: Hex) {
-  return `${origin}/a/${id}#k=${pk.slice(2)}`;
-}
+/** `t` lets whoever opens the link see your name. Both parts stay behind the #, so they never show up in server logs. */
+const withParts = (url: string, parts: Record<string, string | null | undefined>) => {
+  const hash = Object.entries(parts).flatMap(([k, v]) => (v ? [`${k}=${v}`] : []));
+  return hash.length ? `${url}#${hash.join("&")}` : url;
+};
+
+export const claimUrl = (origin: string, id: bigint, pk: Hex | null, t?: string | null) => withParts(`${origin}/a/${id}`, { k: pk?.slice(2), t });
+
+export const guarantorUrl = (origin: string, id: bigint, t?: string | null) => withParts(`${origin}/g/${id}`, { t });
+
+export const readLinkToken = (hash: string) => /[#&]t=([\w-]{16})(?:&|$)/.exec(hash)?.[1] ?? null;
 
 export function readClaimKey(hash: string): Hex | null {
   const m = /k=([0-9a-fA-F]{64})/.exec(hash);
