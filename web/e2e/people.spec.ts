@@ -77,8 +77,10 @@ test("both people see each other's names, nobody else does, and emails go out on
   await expect(tom.getByTestId("fund")).toBeVisible({ timeout: 60_000 });
   await setName(tom, "Tom Test");
   await expect(tom.getByTestId("reminders")).toContainText(LENDER.email);
-  if ((await tom.getByTestId("reminders").getAttribute("aria-checked")) !== "true") await tom.getByTestId("reminders").click();
-  await expect(tom.getByTestId("reminders")).toHaveAttribute("aria-checked", "true");
+  // The test accounts have no real mailbox, so only turn emails on when they go to the local stand-in.
+  const wanted = String(!!process.env.MAIL_LOG);
+  if ((await tom.getByTestId("reminders").getAttribute("aria-checked")) !== wanted) await tom.getByTestId("reminders").click();
+  await expect(tom.getByTestId("reminders")).toHaveAttribute("aria-checked", wanted);
   await tom.waitForTimeout(500);
   await tom.screenshot(shot("52-me-name"));
   await tom.goto(link);
@@ -103,7 +105,7 @@ test("both people see each other's names, nobody else does, and emails go out on
   const log = process.env.MAIL_LOG;
   if (log) {
     const mails = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []).filter((m) => m.text.includes(`/a/${id}`));
-    await expect.poll(() => mails().map((m) => m.subject), { timeout: 60_000 }).toEqual(["Anna Test got your $40.00", "Anna Test paid everything back"]);
+    await expect.poll(() => mails().map((m) => m.subject), { timeout: 60_000 }).toEqual(["Your plan with Anna Test has started", "Anna Test paid everything back"]);
     expect(mails().every((m) => m.to === LENDER.email)).toBe(true);
   }
 });

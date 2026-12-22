@@ -46,9 +46,9 @@ export function compose({ kind, to }: Notice, a: Agreement, now: number, other: 
   switch (kind) {
     case "started":
       return {
-        subject: lender ? `${who} got your ${money(a.principal)}` : `You got ${money(a.principal)} from ${who}`,
+        subject: `Your plan with ${who} has started`, // "You got $40" lands in spam
         lines: [
-          `${lender ? `${who} pays` : "You pay"} back ${money(a.totalRepay)} in ${count}.`,
+          `${lender ? `${who} got ${money(a.principal)} and pays` : `You got ${money(a.principal)} and pay`} back ${money(a.totalRepay)} in ${count}.`,
           ...(a.paidCount === 0 && nextDue(a) > now ? [`The first ${owed} ${lender ? "comes back" : "goes out"} ${relative(nextDue(a), now)}, on its own.`] : []),
         ],
         button: "See the plan",
