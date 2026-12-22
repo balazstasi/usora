@@ -1,12 +1,21 @@
 "use client";
 
-import { PrivyProvider } from "@privy-io/react-auth";
+import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
-import { chain } from "@/lib/chain";
+import { useEffect, useState, type ReactNode } from "react";
+import { PRIVY_APP_ID, chain } from "@/lib/chain";
 
-// Public client id (not a secret); override per environment if needed.
-const APP_ID = process.env.NEXT_PUBLIC_PRIVY_APP_ID || "cmxxni4fq02e90il577xln3zm";
+/**
+ * Privy waits 3 seconds for wallets that don't set window.ethereum, and its login window leaves them out if it is
+ * opened before that. Announcements are synchronous, so by the time Privy is ready there is nothing left to wait for.
+ */
+function DetectWallets() {
+  const { ready } = usePrivy();
+  useEffect(() => {
+    if (ready) window.dispatchEvent(new Event("ethereum#initialized"));
+  }, [ready]);
+  return null;
+}
 
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
@@ -15,7 +24,7 @@ export function Providers({ children }: { children: ReactNode }) {
 
   return (
     <PrivyProvider
-      appId={APP_ID}
+      appId={PRIVY_APP_ID}
       config={{
         appearance: {
           theme: "light",
@@ -23,7 +32,7 @@ export function Providers({ children }: { children: ReactNode }) {
           landingHeader: "Hop in",
           loginMessage: "We make the wallet for you.",
           walletChainType: "ethereum-only",
-          walletList: ["detected_ethereum_wallets", "metamask", "coinbase_wallet", "base_account"],
+          walletList: ["detected_ethereum_wallets", "metamask", "coinbase_wallet", "base_account", "rainbow", "wallet_connect"],
         },
         loginMethods: ["email", "google", "wallet"],
         defaultChain: chain,
@@ -35,6 +44,7 @@ export function Providers({ children }: { children: ReactNode }) {
         },
       }}
     >
+      <DetectWallets />
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     </PrivyProvider>
   );

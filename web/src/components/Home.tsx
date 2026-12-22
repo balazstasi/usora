@@ -8,8 +8,8 @@ import { useEffect, type ReactNode } from "react";
 import { zeroAddress } from "viem";
 import { useUsora } from "@/hooks/useUsora";
 import { usoraAbi } from "@/lib/abi";
-import { fetchAgreements, schedule, type Agreement } from "@/lib/agreements";
-import { USORA_ADDRESS, publicClient } from "@/lib/chain";
+import { dueCount, fetchAgreements, needsGuarantor, nudge, owedNow, schedule, type Agreement } from "@/lib/agreements";
+import { REAL_MONEY, USORA_ADDRESS, publicClient } from "@/lib/chain";
 import { fit, money, relative, shortAddr } from "@/lib/format";
 import { CoinFace, SleepyArt } from "./art";
 import { Money, useNow } from "./ui";
@@ -45,10 +45,7 @@ export function Home() {
     if (now % 15 !== 0) return;
     for (const { a } of items ?? []) {
       if (a.status !== "Active") continue;
-      const due = Math.min(a.installments, Math.floor((now - a.acceptedAt) / a.interval));
-      if (due > a.paidCount) {
-        fetch("/api/keeper", { method: "POST", body: JSON.stringify({ id: a.id.toString() }) }).catch(() => {});
-      }
+      if (dueCount(a, now) > a.paidCount) nudge(a.id);
     }
   }, [items, now]);
 
@@ -60,7 +57,7 @@ export function Home() {
       <section className="grid-paper border-b-[2.5px] border-ink bg-bubble px-5 pb-7 pt-5">
         <div className="flex items-center justify-between">
           <span className="chunk text-2xl">usora</span>
-          <span className="line rounded-full bg-white px-3 py-1 text-xs font-semibold">Play money</span>
+          {!REAL_MONEY && <span className="line rounded-full bg-white px-3 py-1 text-xs font-semibold">Play money</span>}
         </div>
         <div className="flex items-center gap-4 pb-5 pt-5">
           <CoinFace className="size-[74px] max-[385px]:hidden shrink-0" mood="wink" />
@@ -132,13 +129,13 @@ function Row({ a, role, now }: Item & { now: number }) {
   const lender = role === "lender";
   const look = {
     Open: { bg: "bg-sun", icon: <Clock size={26} weight="fill" />, text: lender ? "Waiting for a yes" : "For you, tap to accept" },
-    Requested: { bg: "bg-bubble", icon: <HandCoins size={26} weight="fill" />, text: lender ? "Asked you, tap to help" : "Waiting for a yes" },
+    Requested: { bg: "bg-bubble", icon: <HandCoins size={26} weight="fill" />, text: lender ? "Asked you, tap to help" : needsGuarantor(a) ? "Needs a guarantor" : "Waiting for a yes" },
     Active: late
-      ? { bg: "bg-tomato", icon: <Warning size={26} weight="fill" />, text: "Late" }
+      ? { bg: "bg-tomato", icon: <Warning size={26} weight="fill" />, text: `${money(owedNow(a, now))} late` }
       : {
           bg: lender ? "bg-leaf" : "bg-sky",
           icon: lender ? <HandCoins size={26} weight="fill" /> : <PaperPlaneTilt size={26} weight="fill" />,
-          text: next ? `${money(next.amount)} ${next.due > now ? relative(next.due, now) : "now"}` : "",
+          text: next ? `${money(owedNow(a, now))} ${next.due > now ? relative(next.due, now) : "now"}` : "",
         },
     Repaid: { bg: "bg-white", icon: <Check size={26} weight="bold" />, text: "Fully repaid" },
     Cancelled: { bg: "bg-neutral-200", icon: <X size={26} weight="bold" />, text: "Cancelled" },

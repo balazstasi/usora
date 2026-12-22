@@ -13,11 +13,11 @@ import { Onboarding } from "@/components/Onboarding";
 import { Button, Confetti, ErrorNote, Loading, TopBar, Working } from "@/components/ui";
 import { useUsora } from "@/hooks/useUsora";
 import { tusdAbi } from "@/lib/abi";
-import { TOKEN, TUSD_ADDRESS, USORA_ADDRESS, explorer } from "@/lib/chain";
+import { REAL_MONEY, TOKEN, USORA_ADDRESS, explorer } from "@/lib/chain";
 import { errorMessage, money, parseMoney, shortAddr } from "@/lib/format";
 
 // Money sent to any of these would be lost.
-const DEAD_ENDS = [zeroAddress, TUSD_ADDRESS, USORA_ADDRESS].map((a) => a.toLowerCase());
+const DEAD_ENDS = [zeroAddress, TOKEN.address, USORA_ADDRESS].map((a) => a.toLowerCase());
 
 /** Send your balance to any other wallet. */
 export default function MoveOut() {
@@ -59,7 +59,7 @@ export default function MoveOut() {
     try {
       setSent(
         await me.runTx((c) =>
-          c.writeContract({ address: TUSD_ADDRESS, abi: tusdAbi, functionName: "transfer", args: [to as Address, value] }),
+          c.writeContract({ address: TOKEN.address, abi: tusdAbi, functionName: "transfer", args: [to as Address, value] }),
         ),
       );
     } catch (e) {
@@ -156,7 +156,7 @@ export default function MoveOut() {
                 <Button tone="white" icon={<Wallet size={24} weight="fill" />} onClick={() => connectWallet()} data-testid="own-wallet">
                   Pick my own wallet
                 </Button>
-                <p className="pt-2 text-center text-sm font-medium">Test dollars on Base Sepolia. Don’t send them to an exchange.</p>
+                <p className="pt-2 text-center text-sm font-medium">{REAL_MONEY ? "USDC on Base. Check that the other side accepts USDC on Base." : "Test dollars on Base Sepolia. Don’t send them to an exchange."}</p>
               </div>
               <div className="space-y-3">
                 <ErrorNote>{err}</ErrorNote>

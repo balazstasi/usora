@@ -1,6 +1,6 @@
 "use client";
 
-import { Airplane, CalendarBlank, Gift, HandCoins, House, Link as LinkIcon, Lock, Minus, Pizza, Plus, Wallet } from "@phosphor-icons/react";
+import { Airplane, CalendarBlank, Gift, HandCoins, House, Link as LinkIcon, Lock, Minus, Pizza, Plus, ShieldCheck, Timer, Vault, Wallet } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -10,12 +10,12 @@ import { AmountField, Keypad, cleanAmount } from "@/components/Amount";
 import { Onboarding } from "@/components/Onboarding";
 import { Button, ErrorNote, Loading, TopBar, Working } from "@/components/ui";
 import { useUsora } from "@/hooks/useUsora";
-import { tusdAbi, usoraAbi } from "@/lib/abi";
-import { claimKeySlot, installmentAmount, newClaimKey } from "@/lib/agreements";
-import { TUSD_ADDRESS, USORA_ADDRESS, publicClient } from "@/lib/chain";
-import { INTERVALS, errorMessage, fit, intervalLabel, money, parseMoney } from "@/lib/format";
+import { usoraAbi } from "@/lib/abi";
+import { claimKeySlot, graceOf, installmentAmount, maxOwed, newClaimKey } from "@/lib/agreements";
+import { REAL_MONEY, USORA_ADDRESS, publicClient } from "@/lib/chain";
+import { PLAN_INTERVALS, duration, errorMessage, fit, intervalLabel, money, parseMoney } from "@/lib/format";
 
-const BG = { send: ["bg-sun", "bg-sky", "bg-bubble"], ask: ["bg-bubble", "bg-sky", "bg-sun"] };
+const BG = { send: ["bg-sun", "bg-sky", "bg-leaf", "bg-bubble"], ask: ["bg-bubble", "bg-sky", "bg-leaf", "bg-sun"] };
 const NOTES = [
   ["Rent", House],
   ["Trip", Airplane],
@@ -23,7 +23,7 @@ const NOTES = [
   ["Gift", Gift],
 ] as const;
 
-/** Three quick screens. "send" locks money until it's accepted; "ask" posts a request someone can fund. */
+/** Four quick screens. "send" locks money until it's accepted; "ask" posts a request someone can fund. */
 export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
   const ask = kind === "ask";
   const me = useUsora();
@@ -34,7 +34,11 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
   const [preset, setPreset] = useState<number | "custom">(0);
   const [customRepay, setCustomRepay] = useState("");
   const [count, setCount] = useState(3);
-  const [interval, setIntervalSec] = useState<number>(60);
+  const [interval, setIntervalSec] = useState<number>(REAL_MONEY ? 2_592_000 : 60);
+  // Percentages: the deposit and guarantee of the total, the late fee of one payment.
+  const [depositPct, setDepositPct] = useState(0);
+  const [guaranteePct, setGuaranteePct] = useState(0);
+  const [feePct, setFeePct] = useState(0);
   const [note, setNote] = useState("");
   const [mode, setMode] = useState<"link" | "address">("link");
   const [recipient, setRecipient] = useState("");
@@ -47,9 +51,16 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
     return principal === null ? null : principal + (principal * BigInt(preset)) / 100n;
   }, [preset, customRepay, principal]);
 
+  const each = repay ? installmentAmount({ totalRepay: repay, installments: count }, 0) : 0n;
+  const deposit = ((repay ?? 0n) * BigInt(depositPct)) / 100n;
+  const guarantee = ((repay ?? 0n) * BigInt(guaranteePct)) / 100n;
+  const lateFee = (each * BigInt(feePct)) / 100n;
+  const locked = deposit + guarantee;
+
   const problem = [
     !principal ? "" : !ask && me.balances && principal > me.balances.usd ? `You have ${money(me.balances.usd)}` : null,
     repay === null ? "How much comes back?" : principal && repay < principal ? `At least ${money(principal)}` : null,
+    ask && me.balances && deposit > me.balances.usd ? `You have ${money(me.balances.usd)} to lock` : null,
     mode === "link"
       ? null
       : !isAddress(recipient)
@@ -68,25 +79,17 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
     const key = !ask && mode === "link" ? newClaimKey() : null;
     try {
       setStep(0);
-      const allowance = (await publicClient.readContract({
-        address: TUSD_ADDRESS,
-        abi: tusdAbi,
-        functionName: "allowance",
-        args: [me.address, USORA_ADDRESS],
-      })) as bigint;
-      // Add to any existing allowance so repayments you owe elsewhere keep working.
-      await me.runTx((c) =>
-        c.writeContract({ address: TUSD_ADDRESS, abi: tusdAbi, functionName: "approve", args: [USORA_ADDRESS, allowance + (ask ? repay : principal)] }),
-      );
+      // A request locks the deposit now and authorises everything the plan could ever cost.
+      await me.authorise(ask ? deposit + maxOwed({ totalRepay: repay, lateFee, installments: count }) : principal);
       setStep(1);
       const named = mode === "address" ? (recipient as Address) : zeroAddress;
-      const terms = [TUSD_ADDRESS, principal, repay, count, BigInt(interval)] as const;
+      const terms = { principal, totalRepay: repay, installments: count, interval: BigInt(interval), deposit, guarantee, lateFee };
       const text = note.trim().slice(0, 40);
       const to = { address: USORA_ADDRESS, abi: usoraAbi } as const;
       const hash = await me.runTx((c) =>
         ask
-          ? c.writeContract({ ...to, functionName: "request", args: [...terms, named, text] })
-          : c.writeContract({ ...to, functionName: "create", args: [...terms, named, key ? key.address : zeroAddress, text] }),
+          ? c.writeContract({ ...to, functionName: "request", args: [terms, named, text] })
+          : c.writeContract({ ...to, functionName: "create", args: [terms, named, key ? key.address : zeroAddress, text] }),
       );
       setStep(2);
       const receipt = await publicClient.getTransactionReceipt({ hash });
@@ -100,14 +103,12 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
     }
   }
 
-  const each = repay ? installmentAmount({ totalRepay: repay, installments: count }, 0) : 0n;
-
   return (
     <div className={`grid-paper flex min-h-full flex-col transition-colors duration-300 ${BG[kind][screen]}`}>
       <TopBar onBack={screen > 0 ? () => setScreen(screen - 1) : undefined}>
-        <div className="flex gap-1.5" role="img" aria-label={`Step ${screen + 1} of 3`}>
+        <div className="flex gap-1.5" role="img" aria-label={`Step ${screen + 1} of ${BG[kind].length}`}>
           {BG[kind].map((_, i) => (
-            <motion.span key={i} animate={{ width: i === screen ? 34 : 14 }} className={`line h-3.5 rounded-full ${i <= screen ? "bg-ink" : "bg-white"}`} />
+            <motion.span key={i} animate={{ width: i === screen ? 30 : 14 }} className={`line h-3.5 rounded-full ${i <= screen ? "bg-ink" : "bg-white"}`} />
           ))}
         </div>
       </TopBar>
@@ -195,8 +196,8 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
                 </Group>
 
                 <Group label="Every">
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {INTERVALS.map((i) => (
+                  <div className="grid auto-cols-fr grid-flow-col gap-1.5">
+                    {PLAN_INTERVALS.map((i) => (
                       <Pick key={i.seconds} on={interval === i.seconds} onClick={() => setIntervalSec(i.seconds)} testId={`interval-${i.seconds}`}>
                         <span className="text-[13px]">{i.chip}</span>
                       </Pick>
@@ -210,7 +211,54 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
             </>
           )}
 
-          {screen === 2 && principal && repay && (
+          {screen === 2 && (
+            <>
+              <h1 className="chunk pt-2 text-center text-2xl">{ask ? "Make a yes easier" : "Play it safe"}</h1>
+              <div className="flex flex-1 flex-col justify-center gap-3.5 py-4">
+                <Safety
+                  id="deposit"
+                  tone="bg-sun"
+                  icon={<Vault size={26} weight="fill" />}
+                  title="Deposit"
+                  text={ask ? "Lock your own money. You get it back at the end." : "They lock their own money first."}
+                  amount={deposit}
+                  options={[0, 25, 50, 100]}
+                  value={depositPct}
+                  onChange={setDepositPct}
+                />
+                <Safety
+                  id="guarantor"
+                  tone="bg-sky"
+                  icon={<ShieldCheck size={26} weight="fill" />}
+                  title="Guarantor"
+                  text={ask ? "A friend locks money for you. No account needed." : "Someone locks money for them."}
+                  amount={guarantee}
+                  options={[0, 25, 50, 100]}
+                  value={guaranteePct}
+                  onChange={setGuaranteePct}
+                />
+                <Safety
+                  id="fee"
+                  tone="bg-tomato"
+                  icon={<Timer size={26} weight="fill" />}
+                  title="Late fee"
+                  text={`Extra once a payment is ${duration(graceOf(interval))} late.`}
+                  amount={lateFee}
+                  options={[0, 5, 10, 20]}
+                  value={feePct}
+                  onChange={setFeePct}
+                />
+              </div>
+              <p className="pb-3 text-center text-sm font-semibold" data-testid="safety-hint">
+                {locked > 0n && repay ? `${money(locked < repay ? locked : repay)} of ${money(repay)} is covered.` : "With nothing locked, it’s just a promise."}
+              </p>
+              <Button tone="sun" disabled={problem[2] !== null} onClick={() => setScreen(3)} data-testid="next-3">
+                {problem[2] ?? (locked + lateFee > 0n ? "Next" : "Skip")}
+              </Button>
+            </>
+          )}
+
+          {screen === 3 && principal && repay && (
             <>
               <div className="pop mt-2 rounded-[26px] bg-white" data-testid="summary">
                 <div className="grid grid-cols-2 text-center">
@@ -223,6 +271,13 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
                     <p className="chunk mt-1" style={{ fontSize: fit(money(repay), 142, 27) }}>{money(repay)}</p>
                   </div>
                 </div>
+                {locked + lateFee > 0n && (
+                  <dl className="space-y-1 border-t-[2.5px] border-ink px-5 py-3 text-sm font-medium" data-testid="security">
+                    {deposit > 0n && <Line k={ask ? "You lock now" : "They lock"} v={money(deposit)} />}
+                    {guarantee > 0n && <Line k="A guarantor locks" v={money(guarantee)} />}
+                    {lateFee > 0n && <Line k="Fee per late payment" v={money(lateFee)} />}
+                  </dl>
+                )}
                 <p className="flex items-center justify-center gap-2 rounded-b-[23px] border-t-[2.5px] border-ink bg-sun py-3 font-semibold">
                   <CalendarBlank size={22} weight="fill" />
                   {count} × {money(each)}, {intervalLabel(interval)}
@@ -273,8 +328,8 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
               <div className="space-y-3">
                 <ErrorNote>{err}</ErrorNote>
                 {ask && <p className="text-center text-sm font-medium">Payments leave your balance automatically.</p>}
-                <Button tone="sun" disabled={problem[2] !== null || !me.address} icon={ask ? <HandCoins size={24} weight="fill" /> : <Lock size={24} weight="fill" />} onClick={submit} data-testid="create">
-                  {problem[2] ?? `${ask ? "Ask for" : "Send"} ${money(principal)}`}
+                <Button tone="sun" disabled={problem[3] !== null || !me.address} icon={ask ? <HandCoins size={24} weight="fill" /> : <Lock size={24} weight="fill" />} onClick={submit} data-testid="create">
+                  {problem[3] ?? `${ask ? "Ask for" : "Send"} ${money(principal)}`}
                 </Button>
               </div>
             </>
@@ -291,6 +346,56 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
     <div role="group" aria-label={label}>
       <p className="mb-2.5 text-lg font-bold">{label}</p>
       {children}
+    </div>
+  );
+}
+
+function Line({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex justify-between gap-3">
+      <dt>{k}</dt>
+      <dd className="font-bold">{v}</dd>
+    </div>
+  );
+}
+
+function Safety(p: {
+  id: string;
+  tone: string;
+  icon: ReactNode;
+  title: string;
+  text: string;
+  amount: bigint;
+  options: number[];
+  value: number;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <div role="group" aria-label={p.title} className="pop rounded-[24px] bg-white p-3.5">
+      <div className="flex items-center gap-3">
+        <span className={`line grid size-12 shrink-0 place-items-center rounded-2xl ${p.tone}`}>{p.icon}</span>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-baseline justify-between gap-2 font-bold">
+            {p.title}
+            {p.amount > 0n && <span className="chunk text-[17px]">{money(p.amount)}</span>}
+          </p>
+          <p className="text-sm leading-snug">{p.text}</p>
+        </div>
+      </div>
+      <div className="mt-3 grid grid-cols-4 gap-1.5">
+        {p.options.map((o) => (
+          <button
+            key={o}
+            type="button"
+            onClick={() => p.onChange(o)}
+            aria-pressed={p.value === o}
+            data-testid={`${p.id}-${o}`}
+            className={`line h-11 rounded-xl text-sm font-bold ${p.value === o ? "bg-ink text-white" : "bg-white"}`}
+          >
+            {o ? `${o}%` : "None"}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
