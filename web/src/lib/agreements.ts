@@ -1,4 +1,4 @@
-import type { Address, Hex } from "viem";
+import type { Address, ContractFunctionReturnType, Hex } from "viem";
 import { encodeAbiParameters, keccak256 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { usoraAbi } from "./abi";
@@ -7,69 +7,66 @@ import { USORA_ADDRESS, chain, publicClient } from "./chain";
 export const STATUS = ["None", "Open", "Active", "Repaid", "Cancelled", "Requested"] as const;
 export type Status = (typeof STATUS)[number];
 
+type Raw = ContractFunctionReturnType<typeof usoraAbi, "view", "get">;
+
+/** An agreement as the contract stores it, with the terms flattened and seconds as numbers. */
 export type Agreement = {
   id: bigint;
   lender: Address;
   borrower: Address;
   claimSigner: Address;
-  token: Address;
+  guarantor: Address;
   principal: bigint;
   totalRepay: bigint;
+  /** Agreed: what the borrower locks, what a guarantor locks, and what a late payment costs extra. */
+  deposit: bigint;
+  guarantee: bigint;
+  lateFee: bigint;
+  /** Locked in the contract right now. */
+  depositLeft: bigint;
+  guaranteeLeft: bigint;
   repaid: bigint;
+  partialPaid: bigint;
   installments: number;
   paidCount: number;
   interval: number;
   createdAt: number;
   acceptedAt: number;
+  missedSince: number;
   status: Status;
   note: string;
 };
 
-type RawAgreement = {
-  lender: Address;
-  borrower: Address;
-  claimSigner: Address;
-  token: Address;
-  principal: bigint;
-  totalRepay: bigint;
-  repaid: bigint;
-  installments: number;
-  paidCount: number;
-  interval: bigint;
-  createdAt: bigint;
-  acceptedAt: bigint;
-  status: number;
-  note: string;
-};
-
-export function normalize(id: bigint, r: RawAgreement): Agreement {
+export function normalize(id: bigint, r: Raw): Agreement {
+  const { terms: t } = r;
   return {
     id,
     lender: r.lender,
     borrower: r.borrower,
     claimSigner: r.claimSigner,
-    token: r.token,
-    principal: r.principal,
-    totalRepay: r.totalRepay,
+    guarantor: r.guarantor,
+    principal: t.principal,
+    totalRepay: t.totalRepay,
+    deposit: t.deposit,
+    guarantee: t.guarantee,
+    lateFee: t.lateFee,
+    depositLeft: r.depositLeft,
+    guaranteeLeft: r.guaranteeLeft,
     repaid: r.repaid,
-    installments: Number(r.installments),
-    paidCount: Number(r.paidCount),
-    interval: Number(r.interval),
+    partialPaid: r.partialPaid,
+    installments: t.installments,
+    paidCount: r.paidCount,
+    interval: Number(t.interval),
     createdAt: Number(r.createdAt),
     acceptedAt: Number(r.acceptedAt),
+    missedSince: Number(r.missedSince),
     status: STATUS[r.status] ?? "None",
     note: r.note,
   };
 }
 
 export async function fetchAgreement(id: bigint): Promise<Agreement> {
-  const raw = (await publicClient.readContract({
-    address: USORA_ADDRESS,
-    abi: usoraAbi,
-    functionName: "get",
-    args: [id],
-  })) as RawAgreement;
-  return normalize(id, raw);
+  return normalize(id, await publicClient.readContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "get", args: [id] }));
 }
 
 export async function fetchAgreements(ids: readonly bigint[]): Promise<Agreement[]> {
@@ -83,7 +80,7 @@ export async function fetchAgreements(ids: readonly bigint[]): Promise<Agreement
       args: [id] as const,
     })),
   });
-  return res.map((r, i) => normalize(ids[i], r as RawAgreement));
+  return res.map((r, i) => normalize(ids[i], r));
 }
 
 /** Pure schedule maths, mirrors the contract. */
@@ -92,6 +89,29 @@ export function installmentAmount(a: Pick<Agreement, "totalRepay" | "installment
   const base = a.totalRepay / n;
   return index === a.installments - 1 ? a.totalRepay - base * (n - 1n) : base;
 }
+
+/** The most a plan can cost: every payment, each with a late fee. This is what the borrower authorises. */
+export const maxOwed = (a: Pick<Agreement, "totalRepay" | "lateFee" | "installments">) => a.totalRepay + a.lateFee * BigInt(a.installments);
+
+const MAX_GRACE = 3 * 86_400;
+export const graceOf = (interval: number) => Math.min(interval, MAX_GRACE);
+
+const dueDate = (a: Agreement, index: number) => a.acceptedAt + a.interval * (index + 1);
+
+export const dueCount = (a: Agreement, now: number) =>
+  a.acceptedAt ? Math.min(a.installments, Math.max(0, Math.floor((now - a.acceptedAt) / a.interval))) : 0;
+
+/** When the fee and the security kick in for the current payment, or null if no miss is on record. */
+export const graceEnds = (a: Agreement) =>
+  a.missedSince ? Math.max(dueDate(a, a.paidCount), a.missedSince) + graceOf(a.interval) : null;
+
+/** What is left of the current payment, late fee included once it applies. */
+export function owedNow(a: Agreement, now: number) {
+  const ends = graceEnds(a);
+  return installmentAmount(a, a.paidCount) + (ends !== null && now >= ends ? a.lateFee : 0n) - a.partialPaid;
+}
+
+export const needsGuarantor = (a: Agreement) => (a.status === "Open" || a.status === "Requested") && a.guaranteeLeft < a.guarantee;
 
 export type ScheduleRow = {
   index: number;
@@ -106,9 +126,28 @@ export function schedule(a: Agreement, now: number): ScheduleRow[] {
     const due = start + a.interval * (i + 1);
     let state: ScheduleRow["state"] = "upcoming";
     if (i < a.paidCount) state = "paid";
-    else if (a.acceptedAt && due <= now) state = now - due > 90 ? "late" : "due";
+    else if (a.acceptedAt && due <= now) state = a.missedSince || now - due > 90 ? "late" : "due";
     return { index: i, amount: installmentAmount(a, i), due, state };
   });
+}
+
+/** Ask the server to collect what is due and keep a timer running. The daily sweep covers it if this fails. */
+export const nudge = (id: bigint) => fetch("/api/keeper", { method: "POST", body: JSON.stringify({ id: id.toString() }) }).catch(() => {});
+
+export const guarantorUrl = (origin: string, id: bigint) => `${origin}/g/${id}`;
+
+// ---------------------------------------------------------------- track record
+
+export type TrackRecord = { loans: number; repaid: number; onTime: number; late: number; overdue: number };
+
+export async function fetchRecord(address: Address): Promise<TrackRecord> {
+  const [loans, repaid, onTime, late, overdue] = await publicClient.readContract({
+    address: USORA_ADDRESS,
+    abi: usoraAbi,
+    functionName: "records",
+    args: [address],
+  });
+  return { loans, repaid, onTime, late, overdue };
 }
 
 // ---------------------------------------------------------------- claim links

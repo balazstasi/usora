@@ -1,36 +1,21 @@
-import { type Hash } from "viem";
-import { usoraAbi } from "@/lib/abi";
-import { USORA_ADDRESS, publicClient } from "@/lib/chain";
-import { relayer, send } from "@/lib/relayer";
+import { collectOne, sweep, watch } from "@/lib/keeper";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Collects every installment that is due. Safe to call by anyone, any time:
+ * Collects installments that are due. Safe to call by anyone, any time:
  * the contract only moves money that is due under an accepted agreement.
- *   GET  /api/keeper            → scan all agreements (used by the scheduled job)
- *   POST /api/keeper {id}       → collect a single agreement (used by the app when a payment is due)
+ *   GET  /api/keeper       → sweep every agreement and restart missing timers (daily cron, GitHub Actions)
+ *   POST /api/keeper {id}  → collect one agreement and make sure its timer runs (the app, when a plan starts or is due)
  */
 export async function GET() {
   try {
-    const count = (await publicClient.readContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "count" })) as bigint;
-    const ids = (await publicClient.readContract({
-      address: USORA_ADDRESS,
-      abi: usoraAbi,
-      functionName: "collectableIds",
-      args: [0n, count],
-    })) as readonly bigint[];
-    if (ids.length === 0) return Response.json({ ok: true, scanned: Number(count), collected: [] });
-    const r = relayer();
-    const tx = await send(() =>
-      r.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "collectMany", args: [ids] }),
-    );
-    await publicClient.waitForTransactionReceipt({ hash: tx });
-    return Response.json({ ok: true, scanned: Number(count), collected: ids.map(String), tx });
+    const result = await sweep();
+    return Response.json({ ok: result.errors.length === 0, ...result }, { status: result.errors.length ? 500 : 200 });
   } catch (e) {
-    console.error("keeper scan failed", e);
-    return Response.json({ ok: false, error: String(e).slice(0, 300) }, { status: 500 });
+    console.error("keeper sweep failed", e);
+    return Response.json({ ok: false, error: "Sweep failed" }, { status: 500 });
   }
 }
 
@@ -44,19 +29,9 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, error: "Bad request" }, { status: 400 });
   }
   try {
-    const due = await publicClient.readContract({
-      address: USORA_ADDRESS,
-      abi: usoraAbi,
-      functionName: "isCollectable",
-      args: [id],
-    });
-    if (!due) return Response.json({ ok: true, collected: false });
-    const r = relayer();
-    const tx: Hash = await send(() =>
-      r.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "collect", args: [id] }),
-    );
-    await publicClient.waitForTransactionReceipt({ hash: tx });
-    return Response.json({ ok: true, collected: true, tx });
+    const { a, tx } = await collectOne(id);
+    await watch(a);
+    return Response.json({ ok: true, collected: !!tx, tx });
   } catch (e) {
     console.error("keeper collect failed", e);
     return Response.json({ ok: false, error: "Could not collect right now." }, { status: 500 });

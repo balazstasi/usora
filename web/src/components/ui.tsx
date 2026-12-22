@@ -113,6 +113,29 @@ export function ErrorNote({ children }: { children: ReactNode }) {
   );
 }
 
+export function Message({ art, title, text }: { art: ReactNode; title: string; text: string }) {
+  return (
+    <div className="grid-paper flex min-h-full flex-col bg-blush">
+      <TopBar />
+      <div className="flex flex-1 flex-col items-center justify-center px-8 pb-24 text-center">
+        {art}
+        <h1 className="chunk mt-4 text-3xl">{title}</h1>
+        <p className="mt-2 text-lg">{text}</p>
+      </div>
+    </div>
+  );
+}
+
+/** One line of an agreement. */
+export function Term({ tone, icon, children }: { tone: string; icon: ReactNode; children: ReactNode }) {
+  return (
+    <li className="flex items-center gap-3.5">
+      <span className={`line grid size-11 shrink-0 place-items-center rounded-xl ${tone}`}>{icon}</span>
+      <span className="min-w-0">{children}</span>
+    </li>
+  );
+}
+
 export function Loading() {
   return (
     <div className="grid flex-1 place-items-center bg-sun" role="status" aria-label="Loading">

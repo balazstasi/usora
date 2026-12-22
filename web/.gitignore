@@ -44,3 +44,8 @@ next-env.d.ts
 /e2e/.results
 /playwright-report
 !.env.example
+
+# workflow local data
+/.workflow-data
+/src/app/.well-known/workflow
+/.swc

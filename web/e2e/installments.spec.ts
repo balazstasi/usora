@@ -6,6 +6,11 @@ const BORROWER = { email: process.env.BORROWER_EMAIL!, otp: process.env.BORROWER
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 };
 const shot = (name: string) => ({ path: `e2e/.results/${name}.png` });
 
+// Every open page keeps polling the chain, so don't leave them running for the next test.
+test.afterEach(async ({ browser }) => {
+  await Promise.all(browser.contexts().map((c) => c.close()));
+});
+
 test("send with a payback plan, accept via link, installments come back automatically", async ({ browser }) => {
   // ---------- lender
   const lenderCtx = await browser.newContext(PHONE);
@@ -29,6 +34,7 @@ test("send with a payback plan, accept via link, installments come back automati
   await lender.waitForTimeout(500);
   await lender.screenshot(shot("02-payback"));
   await lender.getByTestId("next-2").click();
+  await lender.getByTestId("next-3").click(); // no deposit, guarantor or late fee this time
   await lender.getByTestId("note").fill("Playwright e2e");
   await expect(lender.getByTestId("summary")).toContainText("$33.00");
   await lender.waitForTimeout(500);
@@ -105,6 +111,7 @@ test("ask for money, a friend funds it, and it pays back on its own", async ({ b
   await borrower.getByTestId("count").fill("2");
   await borrower.getByTestId("interval-60").click();
   await borrower.getByTestId("next-2").click();
+  await borrower.getByTestId("next-3").click();
   await borrower.getByTestId("note").fill("New laptop");
   await expect(borrower.getByTestId("summary")).toContainText("$42.00");
   await borrower.waitForTimeout(500);

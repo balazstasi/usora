@@ -4,6 +4,7 @@ import { Lightning, SignIn } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { useUsora } from "@/hooks/useUsora";
+import { REAL_MONEY } from "@/lib/chain";
 import { errorMessage } from "@/lib/format";
 import { AcceptArt, CoinFace, HeroArt, ReturnArt, SendArt } from "./art";
 import { Button, ErrorNote } from "./ui";
@@ -118,31 +119,36 @@ export function SignInButtons({ tone = "tomato" }: { tone?: "tomato" | "sun" }) 
         icon={<SignIn size={24} weight="bold" />}
         data-testid="get-started"
       >
-        Sign in
+        Sign in or connect wallet
       </Button>
-      <Button
-        tone="white"
-        busy={busy}
-        disabled={!me.ready}
-        icon={<Lightning size={24} weight="fill" />}
-        onClick={async () => {
-          setErr(null);
-          setBusy(true);
-          try {
-            await me.loginAsGuest();
-          } catch (e) {
-            setErr(errorMessage(e));
-          } finally {
-            setBusy(false);
-          }
-        }}
-        data-testid="try-guest"
-      >
-        Try as guest
-      </Button>
-      <p className="flex items-center justify-center gap-2 pt-1 text-sm font-medium">
-        <CoinFace className="size-5" /> Play money only
-      </p>
+      {/* A guest wallet lives in this browser only, so it is no place for real money. */}
+      {!REAL_MONEY && (
+        <>
+          <Button
+            tone="white"
+            busy={busy}
+            disabled={!me.ready}
+            icon={<Lightning size={24} weight="fill" />}
+            onClick={async () => {
+              setErr(null);
+              setBusy(true);
+              try {
+                await me.loginAsGuest();
+              } catch (e) {
+                setErr(errorMessage(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            data-testid="try-guest"
+          >
+            Try as guest
+          </Button>
+          <p className="flex items-center justify-center gap-2 pt-1 text-sm font-medium">
+            <CoinFace className="size-5" /> Play money only
+          </p>
+        </>
+      )}
     </div>
   );
 }

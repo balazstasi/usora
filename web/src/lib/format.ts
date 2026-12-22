@@ -1,5 +1,5 @@
 import { formatUnits, parseUnits } from "viem";
-import { TOKEN } from "./chain";
+import { REAL_MONEY, TOKEN } from "./chain";
 
 export function money(amount: bigint, opts: { sign?: boolean } = {}) {
   const n = Number(formatUnits(amount, TOKEN.decimals));
@@ -24,6 +24,14 @@ export const INTERVALS = [
   { seconds: 604_800, label: "Every week", chip: "Week" },
   { seconds: 2_592_000, label: "Every 30 days", chip: "30 days" },
 ] as const;
+
+/** Minute-long plans are for trying things out. */
+export const PLAN_INTERVALS = INTERVALS.filter((i) => !REAL_MONEY || i.seconds >= 86_400);
+
+export function duration(seconds: number) {
+  const [n, unit] = seconds >= 86_400 ? [seconds / 86_400, "day"] : seconds >= 3_600 ? [seconds / 3_600, "hour"] : [seconds / 60, "minute"];
+  return `${Math.round(n)} ${unit}${Math.round(n) === 1 ? "" : "s"}`;
+}
 
 export function intervalLabel(seconds: number) {
   const hit = INTERVALS.find((i) => i.seconds === seconds);
@@ -65,8 +73,15 @@ export function relative(unixSeconds: number, nowSeconds: number) {
 export function errorMessage(e: unknown): string {
   const anyE = e as { shortMessage?: string; message?: string; cause?: { reason?: string } };
   const raw = anyE?.cause?.reason || anyE?.shortMessage || anyE?.message || String(e);
+  const all = `${raw} ${anyE?.message ?? ""}`;
   if (/user rejected|denied|rejected the request/i.test(raw)) return "You cancelled the request.";
-  if (/insufficient funds/i.test(raw)) return "Not enough gas money yet. Give it a few seconds and try again.";
+  if (/BorrowerIsLate/.test(all)) return "A payment on another plan is late. Catch up first.";
+  if (/NeedsGuarantor/.test(all)) return "This still needs a guarantor.";
+  if (/Expired/.test(all)) return "This is more than 14 days old. Make a new one.";
+  if (/AllowanceTooLow/.test(all)) return "The payback permission is too low. Don’t lower the amount in your wallet.";
+  if (/429|too many requests|rate limit/i.test(all)) return "The network is busy. Try again in a moment.";
+  if (/insufficient funds|exceeds the balance of the account|gas required exceeds allowance/i.test(raw))
+    return REAL_MONEY ? "Your wallet needs a little ETH on Base for network fees." : "Not enough gas money yet. Give it a few seconds and try again.";
   return raw.split("\n")[0].slice(0, 220);
 }
 

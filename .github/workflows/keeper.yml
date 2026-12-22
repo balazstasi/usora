@@ -1,9 +1,9 @@
 name: Keeper
-# Collects every installment that has fallen due. The app also triggers collection whenever
-# someone looks at an agreement with a due payment, so this is the background safety net.
+# Backup only. The app runs a timer per plan and a daily sweep of its own (see README); GitHub delays or skips
+# scheduled runs under load, so nothing may depend on this.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 jobs:

@@ -1,21 +1,38 @@
 "use client";
 
-import { ArrowSquareOut, CalendarCheck, Check, Copy, HandCoins, Handshake, Lightning, ShareNetwork } from "@phosphor-icons/react";
+import { ArrowSquareOut, CalendarCheck, HandCoins, Handshake, Lightning, ShieldCheck, Star, Timer, Vault } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { useParams } from "next/navigation";
-import { QRCodeSVG } from "qrcode.react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { zeroAddress, type Hex } from "viem";
 import { AcceptArt, AskArt, CrownArt, SleepyArt, WorriedArt } from "@/components/art";
 import { SignInButtons } from "@/components/Onboarding";
 import { PunchCard } from "@/components/PunchCard";
-import { Button, Confetti, ErrorNote, Loading, TopBar, Working, useNow } from "@/components/ui";
+import { QrCard, ShareButtons } from "@/components/ShareLink";
+import { Button, Confetti, ErrorNote, Loading, Message, Term, TopBar, Working, useNow } from "@/components/ui";
 import { useUsora } from "@/hooks/useUsora";
-import { tusdAbi, usoraAbi } from "@/lib/abi";
-import { claimKeySlot, claimUrl, fetchAgreement, readClaimKey, schedule, signClaim, type Agreement } from "@/lib/agreements";
-import { TUSD_ADDRESS, USORA_ADDRESS, explorer, publicClient } from "@/lib/chain";
-import { dateTime, errorMessage, fit, intervalLabel, money, relative, shortAddr } from "@/lib/format";
+import { usoraAbi } from "@/lib/abi";
+import {
+  claimKeySlot,
+  claimUrl,
+  dueCount,
+  fetchAgreement,
+  fetchRecord,
+  graceEnds,
+  graceOf,
+  guarantorUrl,
+  maxOwed,
+  needsGuarantor,
+  nudge,
+  owedNow,
+  readClaimKey,
+  schedule,
+  signClaim,
+  type Agreement,
+} from "@/lib/agreements";
+import { USORA_ADDRESS, explorer } from "@/lib/chain";
+import { dateTime, duration, errorMessage, fit, intervalLabel, money, relative, shortAddr } from "@/lib/format";
 
 export default function AgreementPage() {
   const { id: idParam } = useParams<{ id: string }>();
@@ -38,14 +55,13 @@ export default function AgreementPage() {
     setClaimKey(readClaimKey(window.location.hash) ?? (localStorage.getItem(claimKeySlot(idParam)) as Hex | null));
   }, [idParam]);
 
-  // When a payment is due, ask the keeper to collect it (at most every 20s).
+  // Make sure the server has a timer for this plan, and nudge it when a payment is due (at most every 20s).
   const lastPoke = useRef(0);
   useEffect(() => {
     if (!a || a.status !== "Active") return;
-    const due = Math.min(a.installments, Math.floor((now - a.acceptedAt) / a.interval));
-    if (due > a.paidCount && now - lastPoke.current > 20) {
+    if (!lastPoke.current || (dueCount(a, now) > a.paidCount && now - lastPoke.current > 20)) {
       lastPoke.current = now;
-      fetch("/api/keeper", { method: "POST", body: JSON.stringify({ id: a.id.toString() }) }).catch(() => {});
+      nudge(a.id);
     }
   }, [a, now]);
 
@@ -100,19 +116,6 @@ export default function AgreementPage() {
   );
 }
 
-function Message({ art, title, text }: { art: ReactNode; title: string; text: string }) {
-  return (
-    <div className="grid-paper flex min-h-full flex-col bg-blush">
-      <TopBar />
-      <div className="flex flex-1 flex-col items-center justify-center px-8 pb-24 text-center">
-        {art}
-        <h1 className="chunk mt-4 text-3xl">{title}</h1>
-        <p className="mt-2 text-lg">{text}</p>
-      </div>
-    </div>
-  );
-}
-
 function ChainLink({ a }: { a: Agreement }) {
   return (
     <a
@@ -133,62 +136,60 @@ const isZero = (x: string) => x === zeroAddress;
 
 function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
   const me = useUsora();
-  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const asking = a.status === "Requested";
-  const url = !isZero(a.claimSigner)
-    ? claimKey && claimUrl(window.location.origin, a.id, claimKey)
-    : `${window.location.origin}/a/${a.id}`;
-
-  const copy = async () => {
-    await navigator.clipboard.writeText(url!);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
+  // Nobody can lend until the guarantor's money is in, so that link goes out first.
+  const guarantorFirst = asking && needsGuarantor(a);
+  const { origin } = window.location;
+  const url = guarantorFirst
+    ? guarantorUrl(origin, a.id)
+    : !isZero(a.claimSigner)
+      ? claimKey && claimUrl(origin, a.id, claimKey)
+      : `${origin}/a/${a.id}`;
 
   return (
-    <div className={`grid-paper flex min-h-full flex-col ${asking ? "bg-bubble" : "bg-leaf"}`}>
+    <div className={`grid-paper flex min-h-full flex-col ${guarantorFirst ? "bg-sky" : asking ? "bg-bubble" : "bg-leaf"}`}>
       <TopBar>
         <ChainLink a={a} />
       </TopBar>
       <div className="flex flex-1 flex-col items-center justify-center px-5 text-center">
-        <h1 className="chunk text-[2.1rem]">{url ? "Now share it" : "Link not here"}</h1>
+        <h1 className="chunk text-[2.1rem]" data-testid="share-title">
+          {guarantorFirst ? "First, a guarantor" : url ? "Now share it" : "Link not here"}
+        </h1>
         {url ? (
-          <motion.div initial={{ rotate: -8, scale: 0.7 }} animate={{ rotate: -2, scale: 1 }} className="pop mt-6 rounded-[28px] bg-white p-5" data-testid="claim-link" data-url={url}>
-            <QRCodeSVG value={url} size={212} level="M" title="Scan to open the link" />
-            <p className="chunk mt-4 text-2xl">{money(a.principal)}</p>
-            {a.note && <p className="font-medium">{a.note}</p>}
-          </motion.div>
+          <QrCard key={url} value={url} title="Scan to open the link" testId={guarantorFirst ? "guarantor-link" : "claim-link"}>
+            <p className="chunk mt-4 text-2xl">{money(guarantorFirst ? a.guarantee : a.principal)}</p>
+            <p className="font-medium">{guarantorFirst ? "to lock as guarantor" : a.note}</p>
+          </QrCard>
         ) : (
           <p className="line mt-5 rounded-2xl bg-white px-5 py-4 font-medium">It only lives on the device you made it on.</p>
         )}
         <p className="mt-6 text-lg font-semibold">
-          {asking && isZero(a.lender)
-            ? "First to say yes sends it to you."
-            : url && !isZero(a.claimSigner)
-              ? "First to open and accept gets it."
-              : "Waiting for a yes."}
+          {guarantorFirst
+            ? "Send this to someone who trusts you. They don’t need an account."
+            : asking && isZero(a.lender)
+              ? "First to say yes sends it to you."
+              : url && !isZero(a.claimSigner)
+                ? "First to open and accept gets it."
+                : "Waiting for a yes."}
         </p>
+        {a.depositLeft > 0n && <p className="mt-1 font-medium">Your {money(a.depositLeft)} deposit is locked.</p>}
+        {asking && a.guaranteeLeft > 0n && <p className="mt-1 font-medium">Your guarantor locked {money(a.guaranteeLeft)}.</p>}
       </div>
       <div className="space-y-3 px-5 pb-6 pt-5">
         <ErrorNote>{err}</ErrorNote>
         {url && (
-          <div className="flex gap-3">
-            <Button tone="sun" icon={copied ? <Check size={24} weight="bold" /> : <Copy size={24} weight="bold" />} onClick={copy}>
-              {copied ? "Copied" : "Copy link"}
-            </Button>
-            {"share" in navigator && (
-              <Button
-                tone="white"
-                className="!w-[70px] shrink-0 !px-0"
-                aria-label="Share"
-                onClick={() => navigator.share({ title: "Usora", text: asking ? `Can you lend me ${money(a.principal)}?` : `${money(a.principal)} for you`, url }).catch(() => {})}
-              >
-                <ShareNetwork size={26} weight="fill" />
-              </Button>
-            )}
-          </div>
+          <ShareButtons
+            url={url}
+            text={
+              guarantorFirst
+                ? `Can you be my guarantor for ${money(a.guarantee)}?`
+                : asking
+                  ? `Can you lend me ${money(a.principal)}?`
+                  : `${money(a.principal)} for you`
+            }
+          />
         )}
         <button
           type="button"
@@ -217,6 +218,8 @@ function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
 
 function Accept({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
   const me = useUsora();
+  const waiting = needsGuarantor(a);
+  const short = a.deposit > 0n && !!me.balances && me.balances.usd < a.deposit;
   const [step, setStep] = useState(-1);
   const [err, setErr] = useState<string | null>(null);
 
@@ -225,16 +228,7 @@ function Accept({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
     setErr(null);
     try {
       setStep(0);
-      const allowance = (await publicClient.readContract({
-        address: TUSD_ADDRESS,
-        abi: tusdAbi,
-        functionName: "allowance",
-        args: [me.address, USORA_ADDRESS],
-      })) as bigint;
-      // Authorise the installments on top of whatever is already authorised for other plans.
-      await me.runTx((c) =>
-        c.writeContract({ address: TUSD_ADDRESS, abi: tusdAbi, functionName: "approve", args: [USORA_ADDRESS, allowance + a.totalRepay] }),
-      );
+      await me.authorise(a.deposit + maxOwed(a));
       setStep(1);
       const sig = isZero(a.borrower) && claimKey ? await signClaim(claimKey, a.id, me.address) : "0x";
       await me.runTx((c) => c.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "accept", args: [a.id, sig] }));
@@ -271,13 +265,32 @@ function Accept({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
           <Term tone="bg-tomato" icon={<Lightning size={24} weight="fill" />}>
             Taken from your balance automatically
           </Term>
+          {a.deposit > 0n && (
+            <Term tone="bg-leaf" icon={<Vault size={24} weight="fill" />}>
+              You lock <b>{money(a.deposit)}</b> now, back at the end
+            </Term>
+          )}
+          {a.guarantee > 0n && (
+            <Term tone="bg-bubble" icon={<ShieldCheck size={24} weight="fill" />}>
+              {waiting ? "Needs a guarantor to lock" : "Your guarantor locked"} <b>{money(a.guarantee)}</b>
+            </Term>
+          )}
+          <LateFee a={a} />
         </ul>
         {me.authenticated ? (
           <div className="space-y-3">
-            <ErrorNote>{err}</ErrorNote>
-            <Button tone="leaf" onClick={accept} disabled={!me.address} data-testid="accept">
-              Agree and get {money(a.principal)}
-            </Button>
+            <ErrorNote>{err ?? (short && !waiting ? `You need ${money(a.deposit)} for the deposit.` : null)}</ErrorNote>
+            {waiting ? (
+              <ShareButtons
+                url={guarantorUrl(window.location.origin, a.id)}
+                text={`Can you be my guarantor for ${money(a.guarantee)}?`}
+                label="Copy guarantor link"
+              />
+            ) : (
+              <Button tone="leaf" onClick={accept} disabled={!me.address || short} data-testid="accept">
+                Agree and get {money(a.principal)}
+              </Button>
+            )}
           </div>
         ) : (
           <SignInButtons tone="sun" />
@@ -295,21 +308,17 @@ function Fund({ a }: { a: Agreement }) {
   const [step, setStep] = useState(-1);
   const [err, setErr] = useState<string | null>(null);
   const short = me.balances && me.balances.usd < a.principal;
+  const waiting = needsGuarantor(a);
+  const record = useQuery({ queryKey: ["record", a.borrower], queryFn: () => fetchRecord(a.borrower) }).data;
+  const behind = !!record?.overdue;
+  const locked = a.deposit + a.guarantee;
 
   async function fund() {
     if (!me.address) return;
     setErr(null);
     try {
       setStep(0);
-      const allowance = (await publicClient.readContract({
-        address: TUSD_ADDRESS,
-        abi: tusdAbi,
-        functionName: "allowance",
-        args: [me.address, USORA_ADDRESS],
-      })) as bigint;
-      await me.runTx((c) =>
-        c.writeContract({ address: TUSD_ADDRESS, abi: tusdAbi, functionName: "approve", args: [USORA_ADDRESS, allowance + a.principal] }),
-      );
+      await me.authorise(a.principal);
       setStep(1);
       await me.runTx((c) => c.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "fund", args: [a.id] }));
     } catch (e) {
@@ -345,14 +354,49 @@ function Fund({ a }: { a: Agreement }) {
             </b>
             , {intervalLabel(a.interval)}
           </Term>
-          <Term tone="bg-bubble" icon={<Handshake size={24} weight="fill" />}>
-            It’s a promise. Only lend to people you trust.
-          </Term>
+          {locked > 0n && (
+            <Term tone="bg-sky" icon={<ShieldCheck size={24} weight="fill" />}>
+              <span data-testid="cover">
+                If they don’t pay, <b>{money(locked < a.totalRepay ? locked : a.totalRepay)}</b> is covered
+                <span className="block text-sm">
+                  {[a.deposit > 0n && `${money(a.deposit)} deposit`, a.guarantee > 0n && `${money(a.guarantee)} ${waiting ? "guarantor, not there yet" : "guarantor"}`]
+                    .filter(Boolean)
+                    .join(" + ")}
+                </span>
+              </span>
+            </Term>
+          )}
+          {locked < a.totalRepay && (
+            <Term tone="bg-bubble" icon={<Handshake size={24} weight="fill" />}>
+              {locked > 0n ? `The other ${money(a.totalRepay - locked)} is a promise.` : "It’s a promise."} Only lend what you can lose.
+            </Term>
+          )}
+          <LateFee a={a} />
+          {record && (
+            <Term tone={behind ? "bg-tomato" : "bg-white"} icon={<Star size={24} weight="fill" />}>
+              <span data-testid="record">
+                {behind
+                  ? "Late on another plan right now"
+                  : record.onTime + record.late > 0
+                    ? `Paid ${record.onTime} of ${record.onTime + record.late} on time before`
+                    : "No payments on Usora yet"}
+              </span>
+            </Term>
+          )}
         </ul>
         {me.authenticated ? (
           <div className="space-y-3">
-            <ErrorNote>{err ?? (short ? `You have ${money(me.balances!.usd)}` : null)}</ErrorNote>
-            <Button tone="leaf" onClick={fund} disabled={!me.address || !me.balances || short} data-testid="fund">
+            <ErrorNote>
+              {err ??
+                (waiting
+                  ? "Waiting for their guarantor. Come back in a bit."
+                  : behind
+                    ? "They have to catch up on their other plan first."
+                    : short
+                      ? `You have ${money(me.balances!.usd)}`
+                      : null)}
+            </ErrorNote>
+            <Button tone="leaf" onClick={fund} disabled={!me.address || !me.balances || short || waiting || behind} data-testid="fund">
               Send {money(a.principal)}
             </Button>
           </div>
@@ -365,12 +409,12 @@ function Fund({ a }: { a: Agreement }) {
   );
 }
 
-function Term({ tone, icon, children }: { tone: string; icon: ReactNode; children: ReactNode }) {
+function LateFee({ a }: { a: Agreement }) {
+  if (!a.lateFee) return null;
   return (
-    <li className="flex items-center gap-3.5">
-      <span className={`line grid size-11 shrink-0 place-items-center rounded-xl ${tone}`}>{icon}</span>
-      <span>{children}</span>
-    </li>
+    <Term tone="bg-tomato" icon={<Timer size={24} weight="fill" />}>
+      <b>{money(a.lateFee)}</b> fee once a payment is {duration(graceOf(a.interval))} late
+    </Term>
   );
 }
 
@@ -384,7 +428,10 @@ function Running({ a, now, isBorrower }: { a: Agreement; now: number; isBorrower
   const next = rows.find((r) => r.state !== "paid");
   const done = a.status === "Repaid";
   const late = next?.state === "late";
-  const low = isBorrower && next && me.balances && me.balances.usd < next.amount;
+  const owed = done ? 0n : owedNow(a, now);
+  const low = isBorrower && next && me.balances && me.balances.usd < owed;
+  const ends = graceEnds(a);
+  const locked = a.depositLeft + a.guaranteeLeft;
 
   return (
     <div className={`grid-paper flex min-h-full flex-col transition-colors duration-500 ${done ? "bg-leaf" : late ? "bg-tomato" : "bg-sky"}`}>
@@ -402,17 +449,29 @@ function Running({ a, now, isBorrower }: { a: Agreement; now: number; isBorrower
             next && (
               <>
                 <p className="text-lg font-semibold">{late ? "Late" : "Next"}</p>
-                <h1 className="chunk" style={{ fontSize: fit(money(next.amount), 320, 62) }} data-testid="next-amount">
-                  {money(next.amount)}
+                <h1 className="chunk" style={{ fontSize: fit(money(owed), 320, 62) }} data-testid="next-amount">
+                  {money(owed)}
                 </h1>
                 <p className="mt-1.5 text-lg font-semibold tabular-nums" data-testid="next-due">
                   {next.due > now ? relative(next.due, now) : late ? dateTime(next.due) : "Collecting now"}
                 </p>
+                {ends !== null && ends > now && (locked > 0n || a.lateFee > 0n) && (
+                  <p className="mt-1 font-medium" data-testid="grace">
+                    Not paid {relative(ends, now)}? {a.lateFee > 0n && `${money(a.lateFee)} fee. `}
+                    {locked > 0n && "Then the locked money pays."}
+                  </p>
+                )}
               </>
             )
           )}
         </div>
         <PunchCard a={a} rows={rows} now={now} />
+        {locked > 0n && (
+          <p className="mt-4 flex items-center justify-center gap-2 text-center font-semibold" data-testid="locked">
+            <ShieldCheck size={22} weight="fill" className="shrink-0" />
+            Locked: {[a.depositLeft > 0n && `${money(a.depositLeft)} deposit`, a.guaranteeLeft > 0n && `${money(a.guaranteeLeft)} guarantor`].filter(Boolean).join(" + ")}
+          </p>
+        )}
       </div>
       {isBorrower && !done && (
         <div className="space-y-3 px-5 pb-6">

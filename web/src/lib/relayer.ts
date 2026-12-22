@@ -1,14 +1,14 @@
 import "server-only";
-import { createWalletClient, http, type Hash, type Hex } from "viem";
+import { createWalletClient, type Hash, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { RPC_URL, chain } from "./chain";
+import { chain, transport } from "./chain";
 
 let client: ReturnType<typeof makeClient> | null = null;
 
 function makeClient() {
   const pk = process.env.RELAYER_PRIVATE_KEY as Hex | undefined;
   if (!pk) throw new Error("RELAYER_PRIVATE_KEY is not configured");
-  return createWalletClient({ account: privateKeyToAccount(pk), chain, transport: http(RPC_URL, { retryCount: 2 }) });
+  return createWalletClient({ account: privateKeyToAccount(pk), chain, transport });
 }
 
 export function relayer() {
@@ -24,17 +24,18 @@ export function serial<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Retry once on a nonce race with another instance. */
+const RETRY = /nonce|replacement|underpriced|429|too many requests|rate limit/i;
+
+/** Retry when another instance used our nonce, or the RPC turned us away. Neither got as far as the chain. */
 export async function send(fn: () => Promise<Hash>): Promise<Hash> {
   return serial(async () => {
-    try {
-      return await fn();
-    } catch (e) {
-      if (/nonce|replacement|underpriced/i.test(String(e))) {
-        await new Promise((r) => setTimeout(r, 1500));
-        return fn();
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await fn();
+      } catch (e) {
+        if (attempt === 4 || !RETRY.test(String(e))) throw e;
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
       }
-      throw e;
     }
   });
 }
