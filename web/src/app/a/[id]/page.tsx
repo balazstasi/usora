@@ -1,16 +1,19 @@
 "use client";
 
-import { ArrowSquareOut, CalendarCheck, HandCoins, Handshake, Lightning, ShieldCheck, Star, Timer, Vault } from "@phosphor-icons/react";
+import { ArrowSquareOut, Bell, CalendarCheck, HandCoins, Handshake, Lightning, ShieldCheck, Star, Timer, Vault } from "@phosphor-icons/react";
+import { useLinkAccount } from "@privy-io/react-auth";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { zeroAddress, type Hex } from "viem";
 import { AcceptArt, AskArt, CrownArt, SleepyArt, WorriedArt } from "@/components/art";
+import { useNameField } from "@/components/NameField";
 import { SignInButtons } from "@/components/Onboarding";
 import { PunchCard } from "@/components/PunchCard";
 import { QrCard, ShareButtons } from "@/components/ShareLink";
 import { Button, Confetti, ErrorNote, Loading, Message, Term, TopBar, Working, useNow } from "@/components/ui";
+import { usePeople, useProfile, type Names } from "@/hooks/usePeople";
 import { useUsora } from "@/hooks/useUsora";
 import { usoraAbi } from "@/lib/abi";
 import {
@@ -27,6 +30,7 @@ import {
   nudge,
   owedNow,
   readClaimKey,
+  readLinkToken,
   schedule,
   signClaim,
   type Agreement,
@@ -50,10 +54,15 @@ export default function AgreementPage() {
   const a = q.data;
 
   const [claimKey, setClaimKey] = useState<Hex | null>(null);
+  const [linkToken, setLinkToken] = useState<string | null>(null);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- hash and localStorage are only readable after mount
     setClaimKey(readClaimKey(window.location.hash) ?? (localStorage.getItem(claimKeySlot(idParam)) as Hex | null));
+    setLinkToken(readLinkToken(window.location.hash));
   }, [idParam]);
+
+  const { people, settled } = usePeople(a ? [a] : [], linkToken);
+  const names = people[idParam] ?? NOBODY;
 
   // Make sure the server has a timer for this plan, and nudge it when a payment is due (at most every 20s).
   const lastPoke = useRef(0);
@@ -86,15 +95,15 @@ export default function AgreementPage() {
   if (a.status === "Cancelled") return <Message art={<SleepyArt className="w-60" />} title="Cancelled" text="Nothing more to do here." />;
 
   if (a.status === "Requested") {
-    if (isBorrower) return <Share a={a} claimKey={null} />;
+    if (isBorrower) return settled ? <Share a={a} claimKey={null} t={names.t} /> : <Loading />;
     if (me.authenticated && !me.address) return <Loading />;
     if (me.authenticated && !isZero(a.lender) && !isLender)
       return <Message art={<WorriedArt className="w-60" />} title="Not for this wallet" text="Someone else was asked." />;
-    return <Fund a={a} />;
+    return <Fund a={a} from={names.borrower} />;
   }
 
   if (a.status === "Open") {
-    if (isLender) return <Share a={a} claimKey={claimKey} />;
+    if (isLender) return settled ? <Share a={a} claimKey={claimKey} t={names.t} /> : <Loading />;
     if (me.authenticated && !me.address) return <Loading />;
     const canClaim = isBorrower || (a.borrower === zeroAddress && !!claimKey);
     if (me.authenticated && !canClaim)
@@ -105,16 +114,18 @@ export default function AgreementPage() {
           text={a.borrower === zeroAddress ? "Open the full link you were sent." : "It was sent to another wallet."}
         />
       );
-    return <Accept a={a} claimKey={claimKey} />;
+    return <Accept a={a} claimKey={claimKey} from={names.lender} t={names.t} />;
   }
 
   return (
     <>
-      <Running a={a} now={now} isBorrower={isBorrower} />
+      <Running a={a} now={now} isLender={isLender} isBorrower={isBorrower} names={names} />
       {party > 0 && <Confetti key={party} />}
     </>
   );
 }
+
+const NOBODY: Names = { lender: null, borrower: null, t: null };
 
 function ChainLink({ a }: { a: Agreement }) {
   return (
@@ -134,7 +145,7 @@ const isZero = (x: string) => x === zeroAddress;
 
 // ---------------------------------------------------------------- lender: hand over the link
 
-function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
+function Share({ a, claimKey, t }: { a: Agreement; claimKey: Hex | null; t: string | null }) {
   const me = useUsora();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -143,10 +154,10 @@ function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
   const guarantorFirst = asking && needsGuarantor(a);
   const { origin } = window.location;
   const url = guarantorFirst
-    ? guarantorUrl(origin, a.id)
+    ? guarantorUrl(origin, a.id, t)
     : !isZero(a.claimSigner)
-      ? claimKey && claimUrl(origin, a.id, claimKey)
-      : `${origin}/a/${a.id}`;
+      ? claimKey && claimUrl(origin, a.id, claimKey, t)
+      : claimUrl(origin, a.id, null, t);
 
   return (
     <div className={`grid-paper flex min-h-full flex-col ${guarantorFirst ? "bg-sky" : asking ? "bg-bubble" : "bg-leaf"}`}>
@@ -216,8 +227,9 @@ function Share({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
 
 // ---------------------------------------------------------------- recipient: say yes
 
-function Accept({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
+function Accept({ a, claimKey, from, t }: { a: Agreement; claimKey: Hex | null; from: string | null; t: string | null }) {
   const me = useUsora();
+  const myName = useNameField();
   const waiting = needsGuarantor(a);
   const short = a.deposit > 0n && !!me.balances && me.balances.usd < a.deposit;
   const [step, setStep] = useState(-1);
@@ -228,6 +240,7 @@ function Accept({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
     setErr(null);
     try {
       setStep(0);
+      await myName.submit();
       await me.authorise(a.deposit + maxOwed(a));
       setStep(1);
       const sig = isZero(a.borrower) && claimKey ? await signClaim(claimKey, a.id, me.address) : "0x";
@@ -245,7 +258,7 @@ function Accept({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
           <AcceptArt />
         </motion.div>
         <h1 className="mt-3" data-testid="headline">
-          <span className="text-lg font-semibold">For you</span>
+          <span className="text-lg font-semibold">{from ? `For you, from ${from}` : "For you"}</span>
           <span className="chunk block" style={{ fontSize: fit(money(a.principal), 320, 58) }}>{money(a.principal)}</span>
         </h1>
         {a.note && <p className="text-lg font-medium">{a.note}</p>}
@@ -279,16 +292,17 @@ function Accept({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
         </ul>
         {me.authenticated ? (
           <div className="space-y-3">
+            {!waiting && myName.field}
             <ErrorNote>{err ?? (short && !waiting ? `You need ${money(a.deposit)} for the deposit.` : null)}</ErrorNote>
             {waiting ? (
               <ShareButtons
-                url={guarantorUrl(window.location.origin, a.id)}
+                url={guarantorUrl(window.location.origin, a.id, t)}
                 text={`Can you be my guarantor for ${money(a.guarantee)}?`}
                 label="Copy guarantor link"
               />
             ) : (
-              <Button tone="leaf" onClick={accept} disabled={!me.address || short} data-testid="accept">
-                Agree and get {money(a.principal)}
+              <Button tone="leaf" onClick={accept} disabled={!me.address || short || !!myName.problem} data-testid="accept">
+                {myName.problem ?? `Agree and get ${money(a.principal)}`}
               </Button>
             )}
           </div>
@@ -303,8 +317,9 @@ function Accept({ a, claimKey }: { a: Agreement; claimKey: Hex | null }) {
 
 // ---------------------------------------------------------------- lender: answer a request
 
-function Fund({ a }: { a: Agreement }) {
+function Fund({ a, from }: { a: Agreement; from: string | null }) {
   const me = useUsora();
+  const myName = useNameField();
   const [step, setStep] = useState(-1);
   const [err, setErr] = useState<string | null>(null);
   const short = me.balances && me.balances.usd < a.principal;
@@ -318,6 +333,7 @@ function Fund({ a }: { a: Agreement }) {
     setErr(null);
     try {
       setStep(0);
+      await myName.submit();
       await me.authorise(a.principal);
       setStep(1);
       await me.runTx((c) => c.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "fund", args: [a.id] }));
@@ -334,7 +350,7 @@ function Fund({ a }: { a: Agreement }) {
           <AskArt />
         </motion.div>
         <h1 className="mt-3" data-testid="headline">
-          <span className="text-lg font-semibold">Can you lend me</span>
+          <span className="text-lg font-semibold">{from ? `${from} asks you for` : "Can you lend me"}</span>
           <span className="chunk block" style={{ fontSize: fit(money(a.principal), 320, 58) }}>
             {money(a.principal)}
           </span>
@@ -386,6 +402,7 @@ function Fund({ a }: { a: Agreement }) {
         </ul>
         {me.authenticated ? (
           <div className="space-y-3">
+            {!waiting && !behind && myName.field}
             <ErrorNote>
               {err ??
                 (waiting
@@ -396,8 +413,8 @@ function Fund({ a }: { a: Agreement }) {
                       ? `You have ${money(me.balances!.usd)}`
                       : null)}
             </ErrorNote>
-            <Button tone="leaf" onClick={fund} disabled={!me.address || !me.balances || short || waiting || behind} data-testid="fund">
-              Send {money(a.principal)}
+            <Button tone="leaf" onClick={fund} disabled={!me.address || !me.balances || short || waiting || behind || !!myName.problem} data-testid="fund">
+              {myName.problem ?? `Send ${money(a.principal)}`}
             </Button>
           </div>
         ) : (
@@ -420,7 +437,7 @@ function LateFee({ a }: { a: Agreement }) {
 
 // ---------------------------------------------------------------- both: watch it come back
 
-function Running({ a, now, isBorrower }: { a: Agreement; now: number; isBorrower: boolean }) {
+function Running({ a, now, isLender, isBorrower, names }: { a: Agreement; now: number; isLender: boolean; isBorrower: boolean; names: Names }) {
   const me = useUsora();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -432,10 +449,16 @@ function Running({ a, now, isBorrower }: { a: Agreement; now: number; isBorrower
   const low = isBorrower && next && me.balances && me.balances.usd < owed;
   const ends = graceEnds(a);
   const locked = a.depositLeft + a.guaranteeLeft;
+  const pair = isLender ? names.borrower && `${names.borrower} pays you back` : names.lender && (isBorrower ? `You pay ${names.lender} back` : null);
 
   return (
     <div className={`grid-paper flex min-h-full flex-col transition-colors duration-500 ${done ? "bg-leaf" : late ? "bg-tomato" : "bg-sky"}`}>
       <TopBar>
+        {pair && (
+          <p className="min-w-0 flex-1 truncate text-center font-bold" data-testid="pair">
+            {pair}
+          </p>
+        )}
         <ChainLink a={a} />
       </TopBar>
       <div className="flex flex-1 flex-col justify-center px-5 pb-6">
@@ -485,6 +508,7 @@ function Running({ a, now, isBorrower }: { a: Agreement; now: number; isBorrower
               setBusy(true);
               try {
                 await me.runTx((c) => c.writeContract({ address: USORA_ADDRESS, abi: usoraAbi, functionName: "payNext", args: [a.id] }));
+                nudge(a.id); // so the lender hears about it now
               } catch (e) {
                 setErr(errorMessage(e));
               } finally {
@@ -497,6 +521,21 @@ function Running({ a, now, isBorrower }: { a: Agreement; now: number; isBorrower
           </Button>
         </div>
       )}
+      {(isLender || isBorrower) && !done && <AddEmail text={isBorrower ? "Email me before it’s due" : "Email me when it’s paid"} />}
+    </div>
+  );
+}
+
+/** For guests and wallet-only accounts: without an email there is no way to reach them. */
+function AddEmail({ text }: { text: string }) {
+  const { profile } = useProfile();
+  const { linkEmail } = useLinkAccount();
+  if (!profile || profile.email) return null;
+  return (
+    <div className="px-5 pb-6">
+      <Button tone="white" icon={<Bell size={24} weight="fill" />} onClick={() => linkEmail()} data-testid="add-email">
+        {text}
+      </Button>
     </div>
   );
 }

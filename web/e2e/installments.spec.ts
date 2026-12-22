@@ -45,7 +45,7 @@ test("send with a payback plan, accept via link, installments come back automati
 
   await lender.waitForURL(/\/a\/\d+/, { timeout: 90_000 });
   const link = (await lender.getByTestId("claim-link").getAttribute("data-url"))!;
-  expect(link).toMatch(/#k=[0-9a-f]{64}$/);
+  expect(link).toMatch(/#k=[0-9a-f]{64}(&t=[\w-]{16})?$/);
   await lender.waitForTimeout(800);
   await lender.screenshot(shot("03-share-link"));
   console.log("agreement", link.replace(/#k=.*/, ""));

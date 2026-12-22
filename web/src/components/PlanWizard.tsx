@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState, type ReactNode } from "react";
 import { isAddress, parseEventLogs, zeroAddress, type Address } from "viem";
 import { AmountField, Keypad, cleanAmount } from "@/components/Amount";
+import { useNameField } from "@/components/NameField";
 import { Onboarding } from "@/components/Onboarding";
 import { Button, ErrorNote, Loading, TopBar, Working } from "@/components/ui";
 import { useUsora } from "@/hooks/useUsora";
@@ -28,6 +29,7 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
   const ask = kind === "ask";
   const me = useUsora();
   const router = useRouter();
+  const myName = useNameField();
 
   const [screen, setScreen] = useState(0);
   const [amount, setAmount] = useState("");
@@ -68,6 +70,7 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
         : recipient.toLowerCase() === me.address?.toLowerCase()
           ? "That's your own wallet"
           : null,
+    myName.problem,
   ];
 
   if (!me.ready) return <Loading />;
@@ -79,6 +82,7 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
     const key = !ask && mode === "link" ? newClaimKey() : null;
     try {
       setStep(0);
+      await myName.submit();
       // A request locks the deposit now and authorises everything the plan could ever cost.
       await me.authorise(ask ? deposit + maxOwed({ totalRepay: repay, lateFee, installments: count }) : principal);
       setStep(1);
@@ -324,12 +328,13 @@ export function PlanWizard({ kind }: { kind: "send" | "ask" }) {
                     />
                   )}
                 </Group>
+                {myName.field}
               </div>
               <div className="space-y-3">
                 <ErrorNote>{err}</ErrorNote>
                 {ask && <p className="text-center text-sm font-medium">Payments leave your balance automatically.</p>}
-                <Button tone="sun" disabled={problem[3] !== null || !me.address} icon={ask ? <HandCoins size={24} weight="fill" /> : <Lock size={24} weight="fill" />} onClick={submit} data-testid="create">
-                  {problem[3] ?? `${ask ? "Ask for" : "Send"} ${money(principal)}`}
+                <Button tone="sun" disabled={!!(problem[3] ?? problem[4]) || !me.address} icon={ask ? <HandCoins size={24} weight="fill" /> : <Lock size={24} weight="fill" />} onClick={submit} data-testid="create">
+                  {problem[3] ?? problem[4] ?? `${ask ? "Ask for" : "Send"} ${money(principal)}`}
                 </Button>
               </div>
             </>

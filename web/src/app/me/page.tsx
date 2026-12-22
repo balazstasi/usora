@@ -1,18 +1,21 @@
 "use client";
 
-import { ArrowSquareOut, Check, Copy, Export, PlugsConnected, Plus, SignOut, Star, Wallet } from "@phosphor-icons/react";
-import { useConnectWallet } from "@privy-io/react-auth";
+import { ArrowSquareOut, Bell, BellSlash, Check, Copy, Export, PencilSimple, PlugsConnected, Plus, SignOut, Star, Wallet } from "@phosphor-icons/react";
+import { useConnectWallet, useLinkAccount } from "@privy-io/react-auth";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { CoinFace } from "@/components/art";
+import { NameInput } from "@/components/NameField";
 import { Onboarding } from "@/components/Onboarding";
 import { QrCard } from "@/components/ShareLink";
 import { Button, ErrorNote, Loading, Money } from "@/components/ui";
+import { useProfile } from "@/hooks/usePeople";
 import { pickWallet, useUsora } from "@/hooks/useUsora";
 import { fetchRecord } from "@/lib/agreements";
 import { REAL_MONEY, TOKEN, chain, explorer } from "@/lib/chain";
 import { errorMessage, shortAddr } from "@/lib/format";
+import { cleanName } from "@/lib/profile";
 
 export default function Me() {
   const me = useUsora();
@@ -32,7 +35,7 @@ export default function Me() {
     <div className="flex min-h-full flex-col">
       <section className="grid-paper flex flex-col items-center border-b-[2.5px] border-ink bg-sky px-6 pb-8 pt-10 text-center">
         <CoinFace className="size-32" mood="cool" />
-        <h1 className="mt-4 max-w-full truncate text-xl font-bold">{me.displayName ?? "Your wallet"}</h1>
+        <MyName fallback={me.displayName ?? "Your wallet"} />
         <div className="chunk mt-1 text-3xl">{me.balances && <Money key={me.address} value={me.balances.usd} />}</div>
         {record && paid > 0 && (
           <p className="mt-2 flex items-center gap-1.5 font-semibold" data-testid="my-record">
@@ -89,6 +92,7 @@ export default function Me() {
             <Export size={24} weight="fill" /> Move money out
           </Link>
         )}
+        <Reminders />
         {me.address && (
           <div role="group" aria-label="Pay with" className="line divide-y-[2.5px] divide-ink overflow-hidden rounded-[22px]">
             {me.wallets.map((w) => {
@@ -137,6 +141,82 @@ export default function Me() {
         )}
       </div>
     </div>
+  );
+}
+
+/** The name other people see. Tap to change it. */
+function MyName({ fallback }: { fallback: string }) {
+  const { profile, save } = useProfile();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const cls = "mt-4 max-w-full text-xl font-bold";
+
+  if (!profile) return <h1 className={`${cls} truncate`}>{fallback}</h1>;
+  if (draft === null)
+    return (
+      <h1 className={cls}>
+        <button type="button" onClick={() => setDraft(profile.name ?? "")} className="flex max-w-full items-center gap-2 px-2 py-1" data-testid="edit-name">
+          <span className="truncate">{profile.name ?? "Add your name"}</span>
+          <PencilSimple size={20} weight="fill" className="shrink-0" />
+        </button>
+      </h1>
+    );
+  const bad = cleanName(draft) === null;
+  return (
+    <form
+      className="mt-4 w-full space-y-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setErr(null);
+        setBusy(true);
+        try {
+          await save({ name: draft });
+          setDraft(null);
+        } catch (x) {
+          setErr(errorMessage(x));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <NameInput autoFocus value={draft} onChange={setDraft} />
+      <ErrorNote>{err}</ErrorNote>
+      <Button type="submit" tone="sun" busy={busy} disabled={bad} data-testid="save-name">
+        {bad ? "Letters only" : "Save name"}
+      </Button>
+    </form>
+  );
+}
+
+function Reminders() {
+  const { profile, save } = useProfile();
+  const { linkEmail } = useLinkAccount();
+  const [err, setErr] = useState<string | null>(null);
+  if (!profile) return null;
+  const on = !!profile.email && profile.reminders;
+  return (
+    <>
+      <button
+        type="button"
+        role={profile.email ? "switch" : undefined}
+        aria-checked={profile.email ? on : undefined}
+        onClick={() => {
+          setErr(null);
+          if (profile.email) save({ reminders: !on }).catch((e) => setErr(errorMessage(e)));
+          else linkEmail();
+        }}
+        className={`line flex min-h-[68px] w-full items-center gap-3.5 rounded-[22px] px-5 py-2 text-left ${on ? "bg-leaf" : "bg-white"}`}
+        data-testid="reminders"
+      >
+        {on ? <Bell size={24} weight="fill" className="shrink-0" /> : <BellSlash size={24} weight="bold" className="shrink-0" />}
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold">{profile.email ? `Email reminders ${on ? "on" : "off"}` : "Get email reminders"}</span>
+          <span className="block truncate text-sm">{profile.email ?? "Add your email"}</span>
+        </span>
+      </button>
+      <ErrorNote>{err}</ErrorNote>
+    </>
   );
 }
 
